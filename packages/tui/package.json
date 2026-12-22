@@ -66,6 +66,7 @@
     "effect": "catalog:",
     "fuzzysort": "catalog:",
     "get-east-asian-width": "catalog:",
+    "osc508": "file:../../../typescript",
     "remeda": "catalog:",
     "solid-js": "catalog:",
     "string-width": "catalog:",

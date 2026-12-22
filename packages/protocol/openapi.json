@@ -21982,6 +21982,9 @@
               "rich_media": {
                 "type": "boolean"
               },
+              "semantic_tree": {
+                "type": "boolean"
+              },
               "mcp_apps": {
                 "type": "boolean"
               },

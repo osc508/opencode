@@ -1,0 +1,316 @@
+import {
+  CodeRenderable,
+  EditBufferRenderable,
+  InputRenderable,
+  MarkdownRenderable,
+  Renderable,
+  ScrollBoxRenderable,
+  TextareaRenderable,
+  TextBufferRenderable,
+  type CliRenderer,
+} from "@opentui/core"
+import { SimulationSemantics } from "@opencode/simulation/frontend/semantics"
+import { codePointOffset, stringIndex, type Action, type Bounds, type Element, type Tree } from "osc508"
+import { Semantics, type Definition } from "./annotate"
+
+type Rect = { x: number; y: number; width: number; height: number }
+type Handler = (action: Action) => void
+
+export interface Built {
+  tree: Tree
+  handlers: Map<string, Handler>
+}
+
+/** A label is at most this long, so longer text is split. */
+const maxLabel = 1000
+
+/** Text with nothing to read in it, such as borders, bullets and spinner frames. */
+const decoration = /^[^\p{L}\p{N}]*$/u
+
+/** Describes what's on screen. */
+export function build(renderer: CliRenderer): Built {
+  const handlers = new Map<string, Handler>()
+  const rows = new WeakMap<Element, number>()
+  const modals: Element[] = []
+  let focus: string | undefined
+
+  // Two elements with the same key would keep the tree from being sent.
+  const keys = new Set<string>()
+  const unique = (key: string) => {
+    let free = key
+    for (let n = 2; keys.has(free); n++) free = `${key}#${n}`
+    keys.add(free)
+    return free
+  }
+
+  const visit = (renderable: Renderable, clip: Rect): Element[] => {
+    if (!renderable.visible || renderable.isDestroyed) return []
+    const box = rect(renderable)
+    if (box.width <= 0 || box.height <= 0 || !overlaps(box, clip)) return []
+    // Where it is on screen, so that the terminal can show what a screen reader is reading.
+    const bounds = toBounds(intersect(box, clip))
+    const definition = Semantics.read(renderable) ?? simulation(renderer, renderable)
+    const key = unique(definition?.key ?? `r${renderable.num}`)
+    const inner = renderable instanceof ScrollBoxRenderable ? intersect(clip, rect(renderable.viewport)) : clip
+    // A Markdown document reuses its blocks' renderables as it changes, so their order isn't the reading order.
+    const order =
+      renderable instanceof MarkdownRenderable ? renderable.getChildrenSortedByPrimaryAxis() : renderable.getChildren()
+    const children = () => merge(order.flatMap((child) => visit(child, inner)))
+
+    const field = renderable instanceof EditBufferRenderable ? renderable : undefined
+    if (field && !definition) {
+      handlers.set(key, (action) => editText(field, action))
+      if (field.focused) focus = key
+      return [{ ...textField(field, key), bounds }]
+    }
+
+    if (definition) {
+      const { contents, focused, modal, ...fields } = definition
+      const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
+      const base = field ? textField(field, key) : undefined
+      const inside = contents === "none" ? [] : children()
+      // A dialog is named after its title, which is the first text in it.
+      const title = fields.role === "dialog" ? firstText(inside) : undefined
+      const label = fields.label?.trim() || (contents === "label" ? textOf(inside) : title)
+      const element: Element = {
+        bounds,
+        ...base,
+        ...fields,
+        key,
+        label,
+        children: contents === "label" ? [] : inside,
+        actions: act ? (fields.actions ?? base?.actions) : undefined,
+      }
+      if (act) handlers.set(key, act)
+      if (focused ?? field?.focused) focus = key
+      if (modal) modals.push(element)
+      return [element]
+    }
+
+    if (renderable instanceof CodeRenderable) {
+      return [
+        {
+          key,
+          role: "code",
+          label: renderable.filetype ? `${renderable.filetype} code` : "Code",
+          value: renderable.content,
+          bounds,
+        },
+      ]
+    }
+
+    if (renderable instanceof TextBufferRenderable && renderable.getChildrenCount() === 0) {
+      const text = renderable.plainText.trim()
+      if (decoration.test(text)) return []
+      if (clickable(renderable) && text.length <= 200) {
+        handlers.set(key, () => click(renderer, renderable))
+        return [{ key, role: "button", label: text, actions: ["click"], bounds }]
+      }
+      return split(text).map((part, index) => {
+        const element: Element = { key: index === 0 ? key : `${key}:${index}`, role: "text", label: part, bounds }
+        if (renderable.height === 1) rows.set(element, box.y)
+        return element
+      })
+    }
+
+    const inside = children()
+    if (clickable(renderable) && inside.length > 0 && inside.every((child) => child.role === "text")) {
+      const label = textOf(inside)
+      if (label.length <= 200) {
+        handlers.set(key, () => click(renderer, renderable))
+        return [{ key, role: "button", label, actions: ["click"], bounds }]
+      }
+    }
+    return inside
+  }
+
+  /** Runs of one-line text on the same row are one line to a reader, as they are to the eye. */
+  const merge = (elements: Element[]) =>
+    elements.reduce<Element[]>((merged, element) => {
+      const last = merged.at(-1)
+      const row = rows.get(element)
+      if (!last || row === undefined || rows.get(last) !== row || last.role !== "text" || element.role !== "text")
+        return [...merged, element]
+      const joined: Element = {
+        ...last,
+        label: `${last.label} ${element.label}`,
+        bounds: union(last.bounds, element.bounds),
+      }
+      rows.set(joined, row)
+      return [...merged.slice(0, -1), joined]
+    }, [])
+
+  const screen = { x: 0, y: 0, width: renderer.width, height: renderer.height }
+  const root: Element = {
+    key: "opencode",
+    role: "group",
+    label: "OpenCode",
+    bounds: toBounds(screen),
+    children: visit(renderer.root, screen),
+  }
+  const focused = renderer.currentFocusedRenderable
+  if (focused && !focus) focus = `r${focused.num}`
+
+  // While a dialog is open, only what's in it can be used, as with a mouse and keyboard.
+  const modal = modals.at(-1)
+  if (modal) {
+    const inModal = new Set<string>()
+    const mark = (element: Element) => {
+      if (element.key) inModal.add(element.key)
+      element.children?.forEach(mark)
+    }
+    mark(modal)
+    for (const key of handlers.keys()) if (!inModal.has(key)) handlers.delete(key)
+    root.children = root.children?.map(function strip(element): Element {
+      if (element === modal) return element
+      return { ...element, actions: undefined, children: element.children?.map(strip) }
+    })
+    if (!focus || !inModal.has(focus)) focus = modal.key
+  }
+  return { tree: { root, focus }, handlers }
+}
+
+function textField(field: EditBufferRenderable, key: string): Element {
+  const value = field.plainText
+  const caret = codePointOffset(value, field.editBuffer.cellOffsetToStringIndex(field.cursorOffset))
+  const placeholder = field instanceof TextareaRenderable ? field.placeholder : undefined
+  return {
+    key,
+    role: "textbox",
+    label: "Text",
+    value,
+    placeholder: typeof placeholder === "string" ? placeholder : undefined,
+    multiline: !(field instanceof InputRenderable),
+    selection: { anchor: caret, focus: caret },
+    actions: ["focus", "set_value", "set_selection"],
+  }
+}
+
+/** The actions a text field takes. Its owner can add to them. */
+function editText(field: EditBufferRenderable, action: Action) {
+  if (action.name === "focus") field.focus()
+  if (action.name === "set_value" && action.value !== undefined) {
+    field.focus()
+    field.setText(action.value)
+    field.cursorOffset = field.editBuffer.stringIndexToCellOffset(field.plainText.length)
+  }
+  if (action.name === "set_selection") {
+    field.focus()
+    field.cursorOffset = field.editBuffer.stringIndexToCellOffset(stringIndex(field.plainText, action.selection.focus))
+  }
+}
+
+/** Reads the annotations the simulation harness already has. */
+function simulation(renderer: CliRenderer, renderable: Renderable): Definition | undefined {
+  const definition = SimulationSemantics.read(renderable)?.()
+  if (!definition) return undefined
+  const role = definition.role as Element["role"]
+  return {
+    key: renderable.id,
+    role,
+    label: definition.label,
+    selected: definition.selected,
+    disabled: definition.disabled || undefined,
+    expanded: definition.expanded,
+    focused: definition.focused,
+    ...((role === "button" || role === "option") && clickable(renderable)
+      ? { actions: ["click"], act: () => click(renderer, renderable) }
+      : {}),
+  }
+}
+
+function rect(renderable: Pick<Renderable, "screenX" | "screenY" | "width" | "height">): Rect {
+  return { x: renderable.screenX, y: renderable.screenY, width: renderable.width, height: renderable.height }
+}
+
+function toBounds(r: Rect): Bounds | undefined {
+  return r.width > 0 && r.height > 0 ? [r.x, r.y, r.width, r.height] : undefined
+}
+
+function union(a: Bounds | undefined, b: Bounds | undefined): Bounds | undefined {
+  if (!a || !b) return a ?? b
+  const x = Math.min(a[0], b[0])
+  const y = Math.min(a[1], b[1])
+  return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y]
+}
+
+function overlaps(a: Rect, b: Rect) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
+    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y),
+  }
+}
+
+/** A title: the first text, or the name of the search field that stands in for one, before any list. */
+function firstText(elements: readonly Element[]): string | undefined {
+  for (const element of elements) {
+    if (element.role === "listbox") return undefined
+    if (element.role === "text" || element.role === "searchbox") return element.label
+    const inner = firstText(element.children ?? [])
+    if (inner) return inner
+  }
+  return undefined
+}
+
+function textOf(elements: readonly Element[]): string {
+  return elements
+    .flatMap((element) => [element.label ?? element.value ?? "", textOf(element.children ?? [])])
+    .filter(Boolean)
+    .join(" ")
+}
+
+/** Cuts text into labels, at line ends where it can and at spaces where it has to. */
+function split(text: string): string[] {
+  if (text.length <= maxLabel) return [text]
+  const parts: string[] = []
+  let rest = text
+  while (rest.length > maxLabel) {
+    const window = rest.slice(0, maxLabel)
+    const cut = Math.max(window.lastIndexOf("\n"), window.lastIndexOf(" "))
+    const end = cut > maxLabel / 2 ? cut : maxLabel
+    parts.push(rest.slice(0, end).trim())
+    rest = rest.slice(end).trimStart()
+  }
+  return [...parts, rest]
+}
+
+function clickable(renderable: Renderable) {
+  return renderable.hasMouseHandler("up") || renderable.hasMouseHandler("down")
+}
+
+/** A cell where a click lands on the renderable, rather than on something drawn over it. */
+function hitPoint(renderer: CliRenderer, renderable: Renderable) {
+  const contains = (item: Renderable | null | undefined): boolean =>
+    Boolean(item) && (item === renderable || contains(item?.parent))
+  for (let row = 0; row < renderable.height; row++) {
+    for (let col = 0; col < renderable.width; col++) {
+      const x = renderable.screenX + col
+      const y = renderable.screenY + row
+      if (
+        x >= 0 &&
+        y >= 0 &&
+        x < renderer.width &&
+        y < renderer.height &&
+        contains(Renderable.renderablesByNumber.get(renderer.hitTest(x, y)))
+      )
+        return { x, y }
+    }
+  }
+  return undefined
+}
+
+/** Clicks as the mouse does, so that whatever a click does to focus, hover and selection happens too. */
+function click(renderer: CliRenderer, renderable: Renderable) {
+  const point = hitPoint(renderer, renderable)
+  if (!point) return
+  renderer.clearSelection()
+  renderer.click(point.x, point.y)
+}

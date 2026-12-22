@@ -57,6 +57,12 @@ export const experiments: Experiment[] = [
     description: "Inline video, a fullscreen media viewer and picture-in-picture",
     flag: "rich_media",
   },
+  {
+    id: "semantic_tree",
+    title: "Screen reader support",
+    description: "Describe the interface to terminals that support OSC 508, from the next start",
+    flag: "semantic_tree",
+  },
 ]
 
 export function DialogExperiments() {

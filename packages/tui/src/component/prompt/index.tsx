@@ -99,6 +99,7 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
+import { Semantics } from "../../semantics"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -2026,6 +2027,21 @@ export function Prompt(props: PromptProps) {
               }}
               ref={(r: TextareaRenderable) => {
                 input = r
+                Semantics.bind(() => {
+                  const display = promptDisplay()
+                  const agent = agentLabel()
+                  return {
+                    role: "textbox",
+                    label: store.mode === "shell" ? "Shell command" : "Message",
+                    description:
+                      store.mode === "shell"
+                        ? undefined
+                        : [agent && `${agent} agent`, display.modelLabel, display.providerLabel]
+                            .filter(Boolean)
+                            .join(", "),
+                    disabled: disabled() || undefined,
+                  }
+                })(r)
                 Object.assign(r, {
                   getClipboardText: (text: string) => {
                     const range = r.getSelection()
@@ -2112,6 +2128,9 @@ export function Prompt(props: PromptProps) {
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box
+                ref={Semantics.bind(() =>
+                  props.sessionID ? { role: "status", label: status() === "running" ? "Working" : "Ready" } : undefined,
+                )}
                 flexGrow={1}
                 flexShrink={1}
                 minWidth={0}

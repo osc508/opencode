@@ -43,6 +43,7 @@ import { stringWidth } from "../../util/string-width"
 import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
+import { Semantics } from "../../semantics"
 import {
   joinServerPath,
   listReferenceEntries,
@@ -1028,6 +1029,7 @@ export function Autocomplete(props: {
           scroll?.verticalScrollBar.off("change", syncSelectionWindow)
           scroll = r
           scroll.verticalScrollBar.on("change", syncSelectionWindow)
+          Semantics.bind(() => ({ role: "listbox", label: "Suggestions" }))(r)
         }}
         // Under new designs rows paint the background themselves so the rail cell stays transparent like the border.
         backgroundColor={newDesigns() ? undefined : theme.background.raised.high}
@@ -1093,6 +1095,21 @@ export function Autocomplete(props: {
                         : rowBackground()
                   }
                   flexDirection="row"
+                  ref={Semantics.bind(() => ({
+                    role: "option",
+                    label: option().display,
+                    description: [option().description, label()].filter(Boolean).join(", ") || undefined,
+                    selected: index === store.selected,
+                    focused: index === store.selected,
+                    pos: index + 1,
+                    size: options().length,
+                    contents: "none",
+                    actions: ["click", "focus"],
+                    act: (action) => {
+                      moveTo(index)
+                      if (action.name === "click") select()
+                    },
+                  }))}
                   onMouseMove={() => moveTo(index)}
                   onMouseDown={() => moveTo(index)}
                   onMouseUp={() => select()}

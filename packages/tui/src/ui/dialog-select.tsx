@@ -25,6 +25,7 @@ import { stringWidth } from "../util/string-width"
 import { getScrollAcceleration } from "../util/scroll"
 import { useConfig, useCursorStyle, useNewDesigns } from "../config"
 import { moveSelection, reconcileSelection } from "./select-controller"
+import { Semantics } from "../semantics"
 
 export interface DialogSelectProps<T> {
   title: string
@@ -276,6 +277,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     )
   })
 
+  const positions = createMemo(() => new Map(flat().map((option, index) => [option, index])))
+
   const rows = createMemo(() => {
     const headers = grouped().reduce((acc, [category], i) => {
       if (!category) return acc
@@ -525,9 +528,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     }
   }
 
-  function submit() {
+  function submit(option = selected()) {
     if (props.locked) return
-    const option = selected()
     if (!option) return
     option.onSelect?.(dialog)
     props.onSelect?.(option)
@@ -593,7 +595,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           id: "dialog.select.submit",
           title: "Select item",
           group: "Dialog",
-          run: submit,
+          run: () => submit(),
         },
         ...visible.map((item) => ({
           id: item.command,
@@ -734,6 +736,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       ref={(r) => {
         input = r
         input.traits = { status: "FILTER" }
+        Semantics.bind(() => ({ role: "searchbox", label: props.title || "Search" }))(r)
         setTimeout(() => {
           if (!input) return
           if (r.isDestroyed) return
@@ -832,6 +835,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             scrollAcceleration={scrollAcceleration()}
             ref={(r: ScrollBoxRenderable) => {
               scroll = r
+              Semantics.bind(() => ({ role: "listbox", label: props.title || "Options" }))(r)
             }}
             maxHeight={height()}
           >
@@ -842,8 +846,26 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 const option = entry
                 const active = createMemo(() => !props.locked && isDeepEqual(option.value, selected()?.value))
                 const current = createMemo(() => option.current || isDeepEqual(option.value, props.current))
+                const index = () => positions().get(option) ?? -1
                 return (
                   <box
+                    ref={Semantics.bind(() => ({
+                      role: "option",
+                      label: option.title,
+                      description: [optionDescription(option), current() ? "current" : undefined]
+                        .filter(Boolean)
+                        .join(", "),
+                      selected: active(),
+                      focused: active(),
+                      pos: index() + 1,
+                      size: flat().length,
+                      contents: "none",
+                      actions: ["click", "focus"],
+                      act: (action) => {
+                        if (action.name === "click") return submit(option)
+                        if (!props.locked) moveTo(index(), true)
+                      },
+                    }))}
                     flexDirection="column"
                     position="relative"
                     onMouseMove={() => {
@@ -852,11 +874,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                       if (index === -1 || index === store.selected) return
                       moveTo(index)
                     }}
-                    onMouseUp={() => {
-                      if (props.locked) return
-                      option.onSelect?.(dialog)
-                      props.onSelect?.(option)
-                    }}
+                    onMouseUp={() => submit(option)}
                     onMouseDown={() => {
                       if (props.locked) return
                       const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))

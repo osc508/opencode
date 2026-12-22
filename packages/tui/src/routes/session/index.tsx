@@ -157,6 +157,7 @@ import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
+import { Semantics } from "../../semantics"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -1866,6 +1867,12 @@ export function Session(props: {
                 ref={(r) => {
                   scroll = r
                   props.scrollRef?.(r)
+                  Semantics.bind(() => ({
+                    role: "region",
+                    label: "Conversation",
+                    actions: ["scroll_up", "scroll_down"],
+                    act: (action) => r.scrollBy((action.name === "scroll_up" ? -1 : 1) * r.viewport.height),
+                  }))(r)
                   scroll.verticalScrollBar.on("change", updateAwayFromBottom)
                   scroll.content.on("resize", contentResized)
                 }}
@@ -2417,18 +2424,27 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
-        <Switch
-          fallback={
-            <box paddingLeft={3}>
-              <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
-            </box>
-          }
+        {/* The latest turn's error is an alert, so screen readers speak it when it appears. */}
+        <box
+          ref={Semantics.bind(() =>
+            messages().findLast((message) => message.type === "assistant")?.id === props.message.id
+              ? { role: "alert" }
+              : undefined,
+          )}
         >
-          <Match when={freeLimit()}>
-            <FreeLimitNotice />
-          </Match>
-          <Match when={limitNotice()}>{(notice) => <UsageLimitNotice notice={notice()} />}</Match>
-        </Switch>
+          <Switch
+            fallback={
+              <box paddingLeft={3}>
+                <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
+              </box>
+            }
+          >
+            <Match when={freeLimit()}>
+              <FreeLimitNotice />
+            </Match>
+            <Match when={limitNotice()}>{(notice) => <UsageLimitNotice notice={notice()} />}</Match>
+          </Switch>
+        </box>
       </Show>
       <AssistantRetry retry={props.message.retry} />
       <box paddingLeft={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
@@ -2829,6 +2845,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
   return (
     <Show when={props.message.text.trim() || files().length || skills().length}>
       <box
+        ref={Semantics.bind(() => ({ role: "group", label: delivery() ? "You, queued" : "You" }))}
         border={["left"]}
         borderColor={delivery() ? theme.border.base : color()}
         customBorderChars={SplitBorder.customBorderChars}
