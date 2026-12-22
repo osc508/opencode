@@ -106,7 +106,7 @@ test("lists options with their place, and keeps the rest of the screen out of re
                       role: "option",
                       label: option,
                       selected: index() === selected(),
-                      focused: index() === selected(),
+                      current: index() === selected(),
                       pos: index() + 1,
                       size: options.length,
                       contents: "none",
@@ -145,5 +145,57 @@ test("lists options with their place, and keeps the rest of the screen out of re
   handlers.get(plan.key!)!({ key: plan.key!, name: "focus" })
   await app.renderOnce()
   expect(build(app.renderer).tree.focus).toBe(plan.key)
+  app.renderer.destroy()
+})
+
+test("keeps the focus in a field while its list has a current item", async () => {
+  const [selected, setSelected] = createSignal(0)
+  const [shown, setShown] = createSignal(true)
+  const app = await testRender(
+    () => (
+      <box>
+        <input
+          ref={(value) => {
+            Semantics.bind(() => ({ role: "combobox", label: "Find", expanded: shown() }))(value)
+            value.focus()
+          }}
+        />
+        <Show when={shown()}>
+          <box ref={Semantics.bind(() => ({ key: "results", role: "listbox", label: "Results" }))}>
+            <For each={["Build", "Plan"]}>
+              {(option, index) => (
+                <box
+                  ref={Semantics.bind(() => ({
+                    key: option,
+                    role: "option",
+                    label: option,
+                    current: index() === selected(),
+                    contents: "none",
+                  }))}
+                >
+                  <text>{option}</text>
+                </box>
+              )}
+            </For>
+          </box>
+        </Show>
+      </box>
+    ),
+    { width: 40, height: 10 },
+  )
+  await app.renderOnce()
+  const field = () => {
+    const { tree } = build(app.renderer)
+    const element = tree.root.children![0]!
+    expect(tree.focus).toBe(element.key)
+    return element
+  }
+  expect(field()).toMatchObject({ activeDescendant: "Build", controls: ["results"] })
+  setSelected(1)
+  await app.renderOnce()
+  expect(field().activeDescendant).toBe("Plan")
+  setShown(false)
+  await app.renderOnce()
+  expect(field().activeDescendant).toBeUndefined()
   app.renderer.destroy()
 })

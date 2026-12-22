@@ -11,6 +11,11 @@ export type Definition = Omit<Element, "children" | "key"> & {
   /** "none" leaves out what's inside. "label" makes the text inside the label, unless there's one already. */
   contents?: "none" | "label"
   focused?: boolean
+  /**
+   * The current item of a list. While the user types in a text field, the field keeps the focus and names this as its
+   * active item, so that a screen reader echoes what's typed. Otherwise this has the focus.
+   */
+  current?: boolean
   /** What to do about the actions listed. Without it, they're left out. */
   act?: (action: Action) => void
   /** The rest of the screen can't be used while this is there. */

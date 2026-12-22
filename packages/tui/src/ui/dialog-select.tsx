@@ -736,7 +736,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       ref={(r) => {
         input = r
         input.traits = { status: "FILTER" }
-        Semantics.bind(() => ({ role: "searchbox", label: props.title || "Search" }))(r)
+        Semantics.bind(() => ({ role: "combobox", label: props.title || "Search", expanded: flat().length > 0 }))(r)
         setTimeout(() => {
           if (!input) return
           if (r.isDestroyed) return
@@ -856,7 +856,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                         .filter(Boolean)
                         .join(", "),
                       selected: active(),
-                      focused: active(),
+                      current: active(),
                       pos: index() + 1,
                       size: flat().length,
                       contents: "none",

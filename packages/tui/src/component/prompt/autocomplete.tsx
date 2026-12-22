@@ -1100,7 +1100,7 @@ export function Autocomplete(props: {
                     label: option().display,
                     description: [option().description, label()].filter(Boolean).join(", ") || undefined,
                     selected: index === store.selected,
-                    focused: index === store.selected,
+                    current: index === store.selected,
                     pos: index + 1,
                     size: options().length,
                     contents: "none",

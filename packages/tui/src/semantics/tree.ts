@@ -32,7 +32,9 @@ export function build(renderer: CliRenderer): Built {
   const handlers = new Map<string, Handler>()
   const rows = new WeakMap<Element, number>()
   const modals: Element[] = []
+  const fields = new Map<string, Element>()
   let focus: string | undefined
+  let current: Element | undefined
 
   // Two elements with the same key would keep the tree from being sent.
   const keys = new Set<string>()
@@ -61,28 +63,32 @@ export function build(renderer: CliRenderer): Built {
     if (field && !definition) {
       handlers.set(key, (action) => editText(field, action))
       if (field.focused) focus = key
-      return [{ ...textField(field, key), bounds }]
+      const element = { ...textField(field, key), bounds }
+      fields.set(key, element)
+      return [element]
     }
 
     if (definition) {
-      const { contents, focused, modal, ...fields } = definition
+      const { contents, focused, current: isCurrent, modal, ...described } = definition
       const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
       const base = field ? textField(field, key) : undefined
       const inside = contents === "none" ? [] : children()
       // A dialog is named after its title, which is the first text in it.
-      const title = fields.role === "dialog" ? firstText(inside) : undefined
-      const label = fields.label?.trim() || (contents === "label" ? textOf(inside) : title)
+      const title = described.role === "dialog" ? firstText(inside) : undefined
+      const label = described.label?.trim() || (contents === "label" ? textOf(inside) : title)
       const element: Element = {
         bounds,
         ...base,
-        ...fields,
+        ...described,
         key,
         label,
         children: contents === "label" ? [] : inside,
-        actions: act ? (fields.actions ?? base?.actions) : undefined,
+        actions: act ? (described.actions ?? base?.actions) : undefined,
       }
       if (act) handlers.set(key, act)
       if (focused ?? field?.focused) focus = key
+      if (field) fields.set(key, element)
+      if (isCurrent) current = element
       if (modal) modals.push(element)
       return [element]
     }
@@ -160,14 +166,35 @@ export function build(renderer: CliRenderer): Built {
       element.children?.forEach(mark)
     }
     mark(modal)
+    if (current && !inModal.has(current.key!)) current = undefined
     for (const key of handlers.keys()) if (!inModal.has(key)) handlers.delete(key)
     root.children = root.children?.map(function strip(element): Element {
       if (element === modal) return element
       return { ...element, actions: undefined, children: element.children?.map(strip) }
     })
-    if (!focus || !inModal.has(focus)) focus = modal.key
+    if (!focus || !inModal.has(focus)) focus = current?.key ?? modal.key
+  }
+
+  if (current) {
+    const field = focus === undefined ? undefined : fields.get(focus)
+    if (field) {
+      const list = listOf(modal ?? root, current)
+      field.activeDescendant = current.key
+      field.controls = list?.key ? [list.key] : undefined
+    } else focus = current.key
   }
   return { tree: { root, focus }, handlers }
+}
+
+/** The list an item is in. */
+function listOf(element: Element, item: Element, list?: Element): Element | undefined {
+  if (element === item) return list
+  const inner = element.role === "listbox" ? element : list
+  for (const child of element.children ?? []) {
+    const found = listOf(child, item, inner)
+    if (found) return found
+  }
+  return undefined
 }
 
 function textField(field: EditBufferRenderable, key: string): Element {
@@ -253,7 +280,7 @@ function intersect(a: Rect, b: Rect): Rect {
 function firstText(elements: readonly Element[]): string | undefined {
   for (const element of elements) {
     if (element.role === "listbox") return undefined
-    if (element.role === "text" || element.role === "searchbox") return element.label
+    if (element.role === "text" || element.role === "searchbox" || element.role === "combobox") return element.label
     const inner = firstText(element.children ?? [])
     if (inner) return inner
   }
