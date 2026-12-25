@@ -148,9 +148,10 @@ test("lists options with their place, and keeps the rest of the screen out of re
   app.renderer.destroy()
 })
 
-test("keeps the focus in a field while its list has a current item", async () => {
+test("keeps the focus in a field while its list has a current item, unless the user went there", async () => {
   const [selected, setSelected] = createSignal(0)
   const [shown, setShown] = createSignal(true)
+  const [visited, setVisited] = createSignal(false)
   const app = await testRender(
     () => (
       <box>
@@ -170,6 +171,7 @@ test("keeps the focus in a field while its list has a current item", async () =>
                     role: "option",
                     label: option,
                     current: index() === selected(),
+                    visited: visited(),
                     contents: "none",
                   }))}
                 >
@@ -194,6 +196,12 @@ test("keeps the focus in a field while its list has a current item", async () =>
   setSelected(1)
   await app.renderOnce()
   expect(field().activeDescendant).toBe("Plan")
+  setVisited(true)
+  const { tree } = build(app.renderer)
+  expect(tree.focus).toBe("Plan")
+  expect(tree.root.children![0]!.activeDescendant).toBeUndefined()
+  expect(tree.root.children![0]!.controls).toEqual(["results"])
+  setVisited(false)
   setShown(false)
   await app.renderOnce()
   expect(field().activeDescendant).toBeUndefined()

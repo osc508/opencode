@@ -35,6 +35,7 @@ export function build(renderer: CliRenderer): Built {
   const fields = new Map<string, Element>()
   let focus: string | undefined
   let current: Element | undefined
+  let visited = false
 
   // Two elements with the same key would keep the tree from being sent.
   const keys = new Set<string>()
@@ -69,7 +70,7 @@ export function build(renderer: CliRenderer): Built {
     }
 
     if (definition) {
-      const { contents, focused, current: isCurrent, modal, ...described } = definition
+      const { contents, focused, current: isCurrent, visited: isVisited, modal, ...described } = definition
       const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
       const base = field ? textField(field, key) : undefined
       const inside = contents === "none" ? [] : children()
@@ -88,7 +89,10 @@ export function build(renderer: CliRenderer): Built {
       if (act) handlers.set(key, act)
       if (focused ?? field?.focused) focus = key
       if (field) fields.set(key, element)
-      if (isCurrent) current = element
+      if (isCurrent) {
+        current = element
+        visited = isVisited ?? false
+      }
       if (modal) modals.push(element)
       return [element]
     }
@@ -179,7 +183,8 @@ export function build(renderer: CliRenderer): Built {
     const field = focus === undefined ? undefined : fields.get(focus)
     if (field) {
       const list = listOf(modal ?? root, current)
-      field.activeDescendant = current.key
+      if (visited) focus = current.key
+      else field.activeDescendant = current.key
       field.controls = list?.key ? [list.key] : undefined
     } else focus = current.key
   }

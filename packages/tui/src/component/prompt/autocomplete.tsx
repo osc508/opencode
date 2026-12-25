@@ -13,6 +13,7 @@ import {
   createResource,
   createEffect,
   onMount,
+  on,
   onCleanup,
   Index,
   Show,
@@ -734,8 +735,15 @@ export function Autocomplete(props: {
     return [...fuzziedNonFiles, ...fileOptions].slice(0, 10)
   })
 
+  // The user went to the selected option, for screen readers. Any other key takes them back to the prompt.
+  const [visited, setVisited] = createSignal(false)
+  onCleanup(keymap.intercept("key", () => setVisited(false)))
+  // Nothing else may have changed on the screen, and the tree is sent after a frame.
+  createEffect(on(visited, () => renderer.requestRender(), { defer: true }))
+
   createEffect(() => {
     filter()
+    setVisited(false)
     setStore("selected", 0)
     setConfirming(undefined)
   })
@@ -743,6 +751,7 @@ export function Autocomplete(props: {
   function move(direction: -1 | 1) {
     if (!store.visible) return
     if (!options().length) return
+    setVisited(true)
     moveTo(moveSelection(store.selected, { count: options().length, delta: direction, policy: "wrap" }))
   }
 
@@ -1101,11 +1110,13 @@ export function Autocomplete(props: {
                     description: [option().description, label()].filter(Boolean).join(", ") || undefined,
                     selected: index === store.selected,
                     current: index === store.selected,
+                    visited: visited(),
                     pos: index + 1,
                     size: options().length,
                     contents: "none",
                     actions: ["click", "focus"],
                     act: (action) => {
+                      setVisited(true)
                       moveTo(index)
                       if (action.name === "click") select()
                     },

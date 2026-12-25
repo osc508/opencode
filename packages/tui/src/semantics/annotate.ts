@@ -16,6 +16,11 @@ export type Definition = Omit<Element, "children" | "key"> & {
    * active item, so that a screen reader echoes what's typed. Otherwise this has the focus.
    */
   current?: boolean
+  /**
+   * The user went to the current item, and hasn't typed or moved the caret since. It then has the focus instead of the
+   * field, because VoiceOver only leaves an item when the focus does.
+   */
+  visited?: boolean
   /** What to do about the actions listed. Without it, they're left out. */
   act?: (action: Action) => void
   /** The rest of the screen can't be used while this is there. */

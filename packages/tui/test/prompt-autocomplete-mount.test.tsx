@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { TextBufferRenderable, type Renderable } from "@opentui/core"
 import { createAppFixture } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
+import { build } from "../src/semantics/tree"
 
 const session = {
   id: "ses_autocomplete_mount",
@@ -69,4 +70,32 @@ test("slash autocomplete lists a command once and shows the alias the search nam
 
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Sessions"))
+})
+
+test("the semantic focus follows the user from the prompt to an option and back", async () => {
+  await using setup = await mount()
+  const focused = () => {
+    const { tree } = build(setup.renderer)
+    const find = (element: typeof tree.root): typeof tree.root | undefined =>
+      element.key === tree.focus ? element : element.children?.map(find).find(Boolean)
+    return find(tree.root)
+  }
+
+  await setup.mockInput.typeText("/")
+  await setup.waitForFrame((frame) => frame.includes("/agents"))
+  expect(focused()?.role).toBe("textbox")
+  expect(focused()?.activeDescendant).toBeDefined()
+
+  setup.mockInput.pressArrow("down")
+  await setup.waitFor(() => focused()?.role === "option")
+  expect(focused()?.pos).toBe(2)
+
+  setup.mockInput.pressArrow("left")
+  await setup.waitFor(() => focused()?.role === "textbox")
+
+  setup.mockInput.pressArrow("right")
+  setup.mockInput.pressArrow("down")
+  await setup.waitFor(() => focused()?.role === "option")
+  await setup.mockInput.typeText("a")
+  await setup.waitFor(() => focused()?.role === "textbox")
 })
