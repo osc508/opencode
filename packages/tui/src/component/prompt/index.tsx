@@ -2128,9 +2128,13 @@ export function Prompt(props: PromptProps) {
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box
-                ref={Semantics.bind(() =>
-                  props.sessionID ? { role: "status", label: status() === "running" ? "Working" : "Ready" } : undefined,
-                )}
+                ref={Semantics.bind(() => {
+                  if (!props.sessionID) return undefined
+                  // The reply itself says that the work is done, so "Ready" is there to read but isn't announced.
+                  return status() === "running"
+                    ? { role: "status", label: "Working" }
+                    : { role: "status", label: "Ready", live: "off" }
+                })}
                 flexGrow={1}
                 flexShrink={1}
                 minWidth={0}
