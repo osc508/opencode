@@ -3,6 +3,7 @@ import { Client, TreeError, type Action } from "osc508"
 import { build, type Built } from "./tree"
 
 export { Semantics, type Definition } from "./annotate"
+export { spoken } from "./spoken"
 
 /** Trees are built at most this often, in milliseconds. Frames come at up to 60 a second, and a reader needs fewer. */
 const interval = 100
@@ -28,6 +29,14 @@ export async function suspend(renderer: CliRenderer) {
 
 export function resume(renderer: CliRenderer) {
   sessions.get(renderer)?.resume()
+}
+
+/**
+ * Has screen readers say something that isn't the focus, such as a finished reply. It does nothing unless the terminal
+ * says something wants the tree.
+ */
+export function announce(renderer: CliRenderer, text: string) {
+  sessions.get(renderer)?.announce(text)
 }
 
 /** Ends the session, reading the terminal's last replies so that they don't reach the shell (§6.6). */
@@ -106,6 +115,7 @@ function create(renderer: CliRenderer) {
 
   return {
     close,
+    announce: (text: string) => client.announce(text),
     suspend: () => client.suspend(),
     resume: () => client.resume(),
   }

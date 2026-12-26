@@ -157,7 +157,7 @@ import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { findMatches, findParts, findPattern, sameFindMatch, type FindMatch } from "./find"
 import { FindBar, FindText, useFindHighlight } from "./find-view"
-import { Semantics } from "../../semantics"
+import { Semantics, TuiSemantics, spoken } from "../../semantics"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -288,6 +288,22 @@ export function Session(props: {
   const disabled = createMemo(() => promptedPermissions().length > 0 || forms().length > 0)
 
   const renderer = useRenderer()
+  // Screen readers say each finished reply. Only one that was seen unfinished is new, and not from the session's history.
+  let replying: string | undefined
+  createEffect(() => {
+    const message = messages().findLast((message) => message.type === "assistant")
+    if (!message) return
+    if (message.time.completed === undefined) {
+      replying = message.id
+      return
+    }
+    if (replying !== message.id) return
+    replying = undefined
+    // An error is an alert already.
+    if (message.error) return
+    const text = message.content.flatMap((part) => (part.type === "text" ? [spoken(part.text)] : [])).join("\n").trim()
+    if (text) TuiSemantics.announce(renderer, text)
+  })
   // Prepended so off-screen rows unmount before the shared terminal dimensions, and anything reading them, update.
   renderer.prependListener("resize", windowTranscript)
   onCleanup(() => renderer.off("resize", windowTranscript))
