@@ -1760,6 +1760,10 @@ export function Prompt(props: PromptProps) {
       variant: undefined,
     },
   )
+  // Whether to stop waiting for a model, because there may not be one.
+  const [modelIsLate, setModelIsLate] = createSignal(false)
+  const modelTimer = setTimeout(() => setModelIsLate(true), 3000)
+  onCleanup(() => clearTimeout(modelTimer))
   // What the workspace's limits leave for the selected model, once it is running low. Only OpenCode Console limits
   // models, so only a model it serves loads them.
   const limits = useUsageLimits()
@@ -2030,11 +2034,14 @@ export function Prompt(props: PromptProps) {
                 Semantics.bind(() => {
                   const display = promptDisplay()
                   const agent = agentLabel()
+                  // Until the model is known, the display says that there is none. Screen readers
+                  // would say that, and then each correction, while the user starts typing.
+                  const known = !!local.model.current() || modelIsLate()
                   return {
                     role: "textbox",
                     label: store.mode === "shell" ? "Shell command" : "Message",
                     description:
-                      store.mode === "shell"
+                      store.mode === "shell" || !known
                         ? undefined
                         : [agent && `${agent} agent`, display.modelLabel, display.providerLabel]
                             .filter(Boolean)
