@@ -2,7 +2,7 @@ import { CliRenderEvents, InputRenderable, RGBA, ScrollBoxRenderable, TextAttrib
 import { Keymap, type KeymapCommand } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { entries, filter, flatMap, groupBy, pipe } from "remeda"
-import { batch, createEffect, createMemo, For, Show, type JSX, on, onCleanup, onMount } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, Show, type JSX, on, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useRenderer } from "@opentui/solid"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
@@ -25,6 +25,7 @@ import { stringWidth } from "../util/string-width"
 import { getScrollAcceleration } from "../util/scroll"
 import { useConfig, useCursorStyle, useNewDesigns } from "../config"
 import { moveSelection, reconcileSelection } from "./select-controller"
+import { Semantics } from "../semantics"
 
 export interface DialogSelectProps<T> {
   title: string
@@ -165,6 +166,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     selected: 0,
     filter: "",
   })
+  // The user went to the selected option, for screen readers. Any other key takes them back to the search field.
+  const [visited, setVisited] = createSignal(false)
+  onCleanup(Keymap.use().intercept("key", () => setVisited(false)))
+  // Nothing else may have changed on the screen, and the tree is sent after a frame.
+  createEffect(on(visited, () => renderer.requestRender(), { defer: true }))
   let selection: { value: T; category?: string } | undefined
   let resetSelection = false
   let pendingScroll: (() => void) | undefined
@@ -275,6 +281,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       flatMap(([_, options]) => options),
     )
   })
+
+  const positions = createMemo(() => new Map(flat().map((option, index) => [option, index])))
 
   const rows = createMemo(() => {
     const headers = grouped().reduce((acc, [category], i) => {
@@ -462,6 +470,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   function move(direction: number) {
     if (props.locked) return
     if (flat().length === 0) return
+    setVisited(true)
     moveTo(moveSelection(store.selected, { count: flat().length, delta: direction, policy: "wrap" }), true)
   }
 
@@ -471,6 +480,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     if (sections.length === 0) return
     const current = sections.findIndex(([category]) => category === selected()?.category)
     const section = sections[(current + direction + sections.length) % sections.length]
+    setVisited(true)
     moveTo(flat().indexOf(section[1][0]), true)
   }
 
@@ -525,9 +535,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     }
   }
 
-  function submit() {
+  function submit(option = selected()) {
     if (props.locked) return
-    const option = selected()
     if (!option) return
     option.onSelect?.(dialog)
     props.onSelect?.(option)
@@ -577,6 +586,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           group: "Dialog",
           run() {
             if (props.locked) return
+            setVisited(true)
             moveTo(0)
           },
         },
@@ -586,6 +596,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           group: "Dialog",
           run() {
             if (props.locked) return
+            setVisited(true)
             moveTo(flat().length - 1)
           },
         },
@@ -593,7 +604,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           id: "dialog.select.submit",
           title: "Select item",
           group: "Dialog",
-          run: submit,
+          run: () => submit(),
         },
         ...visible.map((item) => ({
           id: item.command,
@@ -722,6 +733,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       flexGrow={1}
       onInput={(e) => {
         if (props.locked) return
+        setVisited(false)
         batch(() => {
           setStore("filter", e)
           props.onFilter?.(e)
@@ -734,6 +746,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       ref={(r) => {
         input = r
         input.traits = { status: "FILTER" }
+        Semantics.bind(() => ({ role: "combobox", label: props.title || "Search", expanded: flat().length > 0 }))(r)
         setTimeout(() => {
           if (!input) return
           if (r.isDestroyed) return
@@ -832,6 +845,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
             scrollAcceleration={scrollAcceleration()}
             ref={(r: ScrollBoxRenderable) => {
               scroll = r
+              Semantics.bind(() => ({ role: "listbox", label: props.title || "Options" }))(r)
             }}
             maxHeight={height()}
           >
@@ -842,8 +856,29 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 const option = entry
                 const active = createMemo(() => !props.locked && isDeepEqual(option.value, selected()?.value))
                 const current = createMemo(() => option.current || isDeepEqual(option.value, props.current))
+                const index = () => positions().get(option) ?? -1
                 return (
                   <box
+                    ref={Semantics.bind(() => ({
+                      role: "option",
+                      label: option.title,
+                      description: [optionDescription(option), current() ? "current" : undefined]
+                        .filter(Boolean)
+                        .join(", "),
+                      selected: active(),
+                      current: active(),
+                      visited: visited(),
+                      pos: index() + 1,
+                      size: flat().length,
+                      contents: "none",
+                      actions: ["click", "focus"],
+                      act: (action) => {
+                        if (action.name === "click") return submit(option)
+                        if (props.locked) return
+                        setVisited(true)
+                        moveTo(index(), true)
+                      },
+                    }))}
                     flexDirection="column"
                     position="relative"
                     onMouseMove={() => {
@@ -852,11 +887,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                       if (index === -1 || index === store.selected) return
                       moveTo(index)
                     }}
-                    onMouseUp={() => {
-                      if (props.locked) return
-                      option.onSelect?.(dialog)
-                      props.onSelect?.(option)
-                    }}
+                    onMouseUp={() => submit(option)}
                     onMouseDown={() => {
                       if (props.locked) return
                       const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))

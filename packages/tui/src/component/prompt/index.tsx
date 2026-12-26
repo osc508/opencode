@@ -99,6 +99,7 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
+import { Semantics } from "../../semantics"
 import { limitLabel, useUsageLimits } from "../usage"
 
 export type PromptProps = {
@@ -1759,6 +1760,10 @@ export function Prompt(props: PromptProps) {
       variant: undefined,
     },
   )
+  // Whether to stop waiting for a model, because there may not be one.
+  const [modelIsLate, setModelIsLate] = createSignal(false)
+  const modelTimer = setTimeout(() => setModelIsLate(true), 3000)
+  onCleanup(() => clearTimeout(modelTimer))
   // What the workspace's limits leave for the selected model, once it is running low. Only OpenCode Console limits
   // models, so only a model it serves loads them.
   const limits = useUsageLimits()
@@ -2026,6 +2031,24 @@ export function Prompt(props: PromptProps) {
               }}
               ref={(r: TextareaRenderable) => {
                 input = r
+                Semantics.bind(() => {
+                  const display = promptDisplay()
+                  const agent = agentLabel()
+                  // Until the model is known, the display says that there is none. Screen readers
+                  // would say that, and then each correction, while the user starts typing.
+                  const known = !!local.model.current() || modelIsLate()
+                  return {
+                    role: "textbox",
+                    label: store.mode === "shell" ? "Shell command" : "Message",
+                    description:
+                      store.mode === "shell" || !known
+                        ? undefined
+                        : [agent && `${agent} agent`, display.modelLabel, display.providerLabel]
+                            .filter(Boolean)
+                            .join(", "),
+                    disabled: disabled() || undefined,
+                  }
+                })(r)
                 Object.assign(r, {
                   getClipboardText: (text: string) => {
                     const range = r.getSelection()
@@ -2112,6 +2135,13 @@ export function Prompt(props: PromptProps) {
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
               <box
+                ref={Semantics.bind(() => {
+                  if (!props.sessionID) return undefined
+                  // The reply itself says that the work is done, so "Ready" is there to read but isn't announced.
+                  return status() === "running"
+                    ? { role: "status", label: "Working" }
+                    : { role: "status", label: "Ready", live: "off" }
+                })}
                 flexGrow={1}
                 flexShrink={1}
                 minWidth={0}

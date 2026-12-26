@@ -13,6 +13,7 @@ import {
   createResource,
   createEffect,
   onMount,
+  on,
   onCleanup,
   Index,
   Show,
@@ -43,6 +44,7 @@ import { stringWidth } from "../../util/string-width"
 import { parseFileLineRange, stripFileLineRange } from "../../prompt/parse"
 import { moveSelection, reconcileSelectionWindow, revealSelectionOffset } from "../../ui/select-controller"
 import { directoryAutocomplete, slashArgumentAutocomplete } from "../../prompt/directory-completion"
+import { Semantics } from "../../semantics"
 import {
   joinServerPath,
   listReferenceEntries,
@@ -733,8 +735,15 @@ export function Autocomplete(props: {
     return [...fuzziedNonFiles, ...fileOptions].slice(0, 10)
   })
 
+  // The user went to the selected option, for screen readers. Any other key takes them back to the prompt.
+  const [visited, setVisited] = createSignal(false)
+  onCleanup(keymap.intercept("key", () => setVisited(false)))
+  // Nothing else may have changed on the screen, and the tree is sent after a frame.
+  createEffect(on(visited, () => renderer.requestRender(), { defer: true }))
+
   createEffect(() => {
     filter()
+    setVisited(false)
     setStore("selected", 0)
     setConfirming(undefined)
   })
@@ -742,6 +751,7 @@ export function Autocomplete(props: {
   function move(direction: -1 | 1) {
     if (!store.visible) return
     if (!options().length) return
+    setVisited(true)
     moveTo(moveSelection(store.selected, { count: options().length, delta: direction, policy: "wrap" }))
   }
 
@@ -1028,6 +1038,7 @@ export function Autocomplete(props: {
           scroll?.verticalScrollBar.off("change", syncSelectionWindow)
           scroll = r
           scroll.verticalScrollBar.on("change", syncSelectionWindow)
+          Semantics.bind(() => ({ role: "listbox", label: "Suggestions" }))(r)
         }}
         // Under new designs rows paint the background themselves so the rail cell stays transparent like the border.
         backgroundColor={newDesigns() ? undefined : theme.background.raised.high}
@@ -1093,6 +1104,23 @@ export function Autocomplete(props: {
                         : rowBackground()
                   }
                   flexDirection="row"
+                  ref={Semantics.bind(() => ({
+                    role: "option",
+                    label: option().display,
+                    description: [option().description, label()].filter(Boolean).join(", ") || undefined,
+                    selected: index === store.selected,
+                    current: index === store.selected,
+                    visited: visited(),
+                    pos: index + 1,
+                    size: options().length,
+                    contents: "none",
+                    actions: ["click", "focus"],
+                    act: (action) => {
+                      setVisited(true)
+                      moveTo(index)
+                      if (action.name === "click") select()
+                    },
+                  }))}
                   onMouseMove={() => moveTo(index)}
                   onMouseDown={() => moveTo(index)}
                   onMouseUp={() => select()}
