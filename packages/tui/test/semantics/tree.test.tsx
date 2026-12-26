@@ -37,11 +37,11 @@ test("describes text, fields and clickable boxes, and leaves out decoration", as
   )
   // Each element says where it is: the joined text spans both words of its row.
   expect(tree.root.children!.map((element) => element.bounds)).toEqual([
-    [0, 1, 10, 1],
-    [0, 2, 40, 1],
-    [0, 3, 40, 1],
+    { col: 0, row: 1, cols: 10, rows: 1 },
+    { col: 0, row: 2, cols: 40, rows: 1 },
+    { col: 0, row: 3, cols: 40, rows: 1 },
   ])
-  expect(tree.root.bounds).toEqual([0, 0, 40, 10])
+  expect(tree.root.bounds).toEqual({ col: 0, row: 0, cols: 40, rows: 10 })
   const button = tree.root.children!.find((element) => element.role === "button")!
   handlers.get(button.key!)!({ key: button.key!, name: "click" })
   expect(clicks).toEqual(["settings"])

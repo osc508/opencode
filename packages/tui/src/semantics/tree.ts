@@ -256,14 +256,16 @@ function rect(renderable: Pick<Renderable, "screenX" | "screenY" | "width" | "he
 }
 
 function toBounds(r: Rect): Bounds | undefined {
-  return r.width > 0 && r.height > 0 ? [r.x, r.y, r.width, r.height] : undefined
+  return r.width > 0 && r.height > 0 ? { col: r.x, row: r.y, cols: r.width, rows: r.height } : undefined
 }
 
 function union(a: Bounds | undefined, b: Bounds | undefined): Bounds | undefined {
   if (!a || !b) return a ?? b
-  const x = Math.min(a[0], b[0])
-  const y = Math.min(a[1], b[1])
-  return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y]
+  const col = Math.min(a.col, b.col)
+  const row = Math.min(a.row, b.row)
+  const cols = Math.max(a.col + a.cols, b.col + b.cols) - col
+  const rows = Math.max(a.row + a.rows, b.row + b.rows) - row
+  return { col, row, cols, rows }
 }
 
 function overlaps(a: Rect, b: Rect) {
