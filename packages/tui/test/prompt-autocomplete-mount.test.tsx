@@ -72,6 +72,30 @@ test("slash autocomplete lists a command once and shows the alias the search nam
   await setup.waitForFrame((frame) => frame.includes("Sessions"))
 })
 
+test("another suggestion in the same place is another option to a screen reader", async () => {
+  await using setup = await mount()
+  const active = () => {
+    const { tree } = build(setup.renderer)
+    const all = (element: typeof tree.root): (typeof tree.root)[] => [element, ...(element.children ?? []).flatMap(all)]
+    const elements = all(tree.root)
+    const key = elements.find((element) => element.key === tree.focus)?.activeDescendant
+    return elements.find((element) => element.key === key)
+  }
+
+  await setup.mockInput.typeText("/")
+  await setup.waitFor(() => active()?.label?.trim() === "/agents")
+  const agents = active()?.key
+
+  await setup.mockInput.typeText("m")
+  await setup.waitFor(() => active() !== undefined && active()?.label?.trim() !== "/agents")
+  expect(active()?.pos).toBe(1)
+  expect(active()?.key).not.toBe(agents)
+
+  setup.mockInput.pressBackspace()
+  await setup.waitFor(() => active()?.label?.trim() === "/agents")
+  expect(active()?.key).toBe(agents)
+})
+
 test("the semantic focus follows the user from the prompt to an option and back", async () => {
   await using setup = await mount()
   const focused = () => {

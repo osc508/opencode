@@ -1105,6 +1105,8 @@ export function Autocomplete(props: {
                   }
                   flexDirection="row"
                   ref={Semantics.bind(() => ({
+                    // Rows are reused for other options as the user types, so they can't name them.
+                    key: `autocomplete:${option().kind ?? ""}:${(option().value ?? option().display).trimEnd()}`,
                     role: "option",
                     label: option().display,
                     description: [option().description, label()].filter(Boolean).join(", ") || undefined,
