@@ -1,7 +1,14 @@
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "../version"
+import {
+  OPENCODE_ARTIFACT,
+  OPENCODE_CHANNEL,
+  OPENCODE_LOCAL,
+  OPENCODE_OSC508,
+  OPENCODE_VERSION,
+  OSC508_DOWNLOAD,
+} from "../version"
 import { Context, Duration, Effect, FileSystem, Layer, Option, Ref, Schema } from "effect"
 import { ChildProcess } from "effect/process"
 import { parse, type ParseError } from "jsonc-parser"
@@ -614,7 +621,7 @@ const make = Effect.gen(function* () {
       return undefined
     }
     const policy = yield* readPolicy()
-    if (policy === "disable") {
+    if (policy === "disable" || OPENCODE_OSC508) {
       yield* Effect.logInfo("update check skipped", { reason: "policy-disabled" })
       return undefined
     }
@@ -660,6 +667,11 @@ const make = Effect.gen(function* () {
   })
 
   const check = Effect.fn("cli.updater.check")(function* () {
+    if (OPENCODE_OSC508)
+      return {
+        type: "unavailable" as const,
+        message: `This is OpenCode with OSC 508, which doesn't update itself. New versions are at ${OSC508_DOWNLOAD}`,
+      }
     if (OPENCODE_LOCAL)
       return {
         type: "unavailable" as const,

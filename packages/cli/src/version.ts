@@ -26,3 +26,6 @@ export {
   highlights as OPENCODE_HIGHLIGHTS,
 }
 export const OPENCODE_LOCAL = channel === "local"
+/** The OSC 508 project's own download. The official releases don't have what's in it, so it never updates to one. */
+export const OPENCODE_OSC508 = channel === "osc508"
+export const OSC508_DOWNLOAD = "https://osc508.github.io/downloads/opencode/"

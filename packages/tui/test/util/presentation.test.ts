@@ -28,3 +28,11 @@ test("keeps the session continuation after an update", () => {
     "  Continue  opencode -s ses_123",
   ])
 })
+
+test("leaves the logo out for screen readers", () => {
+  const session = { title: "A session", sessionID: "ses_123" }
+  expect(epilogue({ session })).toMatch(/[▀▄█]/)
+  expect(Bun.stripANSI(epilogue({ session, logo: false })!)).toBe(
+    ["  Session   A session", "  Continue  opencode -s ses_123", ""].join("\n"),
+  )
+})

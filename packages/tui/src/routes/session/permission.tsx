@@ -2,7 +2,7 @@ import { createStore } from "solid-js/store"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, type JSX } from "@opentui/solid"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
-import type { TextareaRenderable } from "@opentui/core"
+import type { Renderable, TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@opencode/client"
 import { SplitBorder } from "../../ui/border"
@@ -15,6 +15,7 @@ import { Keymap } from "../../context/keymap"
 import { useInteractivity } from "../../context/interactivity"
 import { usePathFormatter } from "../../context/path-format"
 import { SimulationSemantics } from "../../simulation/semantics"
+import { Semantics } from "../../semantics"
 import { PatchDiff } from "../../component/patch-diff"
 import { useToast } from "../../ui/toast"
 
@@ -219,6 +220,10 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
             <SessionQuestion
               title="Permission required"
               semanticLabel={permissionSemanticLabel(props.request.action, current.title)}
+              semanticDescription={[
+                ...current.lines.map((line) => line.replace(/^[-$◉] /, "")),
+                current.diff ?? current.patch ?? "",
+              ].join("\n")}
               instance={props.request.id}
               header={header()}
               body={(option) => (
@@ -408,6 +413,8 @@ function RejectPrompt(props: {
 export function SessionQuestion<const T extends Record<string, string>>(props: {
   title: string
   semanticLabel?: string
+  /** What the question is about, such as the command to run. Screen readers say it with the first choice. */
+  semanticDescription?: string
   instance: string
   id?: string
   group?: string
@@ -502,12 +509,21 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   const content = () => (
     <box
       id={id()}
-      ref={SimulationSemantics.bind(() => ({
-        instance: props.instance,
-        role: "dialog",
-        label: props.semanticLabel ?? props.title,
-        expanded: store.expanded,
-      }))}
+      ref={(renderable: Renderable) => {
+        SimulationSemantics.bind(() => ({
+          instance: props.instance,
+          role: "dialog",
+          label: props.semanticLabel ?? props.title,
+          expanded: store.expanded,
+        }))(renderable)
+        // The focus goes to a choice, and "Allow once" alone doesn't say what would be allowed.
+        Semantics.bind(() => ({
+          key: renderable.id,
+          role: "alertdialog",
+          label: props.semanticLabel ?? props.title,
+          description: props.semanticDescription?.trim().slice(0, 300) || undefined,
+        }))(renderable)
+      }}
       backgroundColor={theme.background.raised.base}
       border={["left"]}
       borderColor={theme.background.action.primary.focused}

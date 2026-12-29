@@ -98,6 +98,7 @@ import { ArgsProvider, useArgs, type Args } from "./context/args"
 import { openUrl } from "@opencode/util/open"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
 import { Config, ConfigProvider, useConfig } from "./config"
+import { flagEnabled } from "./config/flag"
 import { newSessionLocation } from "./config/new-session-location"
 import { UpdateNotificationProvider, useUpdateNotification, type UpdateSource } from "./context/update-notification"
 import { PluginProvider, usePlugin, type PackageSource } from "./plugin/context"
@@ -107,7 +108,8 @@ import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
 import { DialogVariant } from "./component/dialog-variant"
-import { destroyRenderer, setTerminalTitle } from "./util/renderer"
+import { closeRenderer, destroyRenderer, resumeRenderer, setTerminalTitle, suspendRenderer } from "./util/renderer"
+import { TuiSemantics } from "./semantics"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
 import { StorageProvider, useStorage } from "./context/storage"
@@ -299,6 +301,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         )
       })
       renderer.setMaxListeners(15)
+      if (flagEnabled("semantic_tree", config.experimental, input.app.channel))
+        yield* Effect.acquireRelease(
+          Effect.sync(() => TuiSemantics.start(renderer)),
+          (semantics) => Effect.promise(async () => semantics?.close()),
+        )
       const clipboard = yield* Effect.acquireRelease(
         Effect.sync(() => createTuiClipboard(renderer)),
         (clipboard) =>
@@ -333,7 +340,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                 exit={(reason) => {
                   if (renderer.isDestroyed) return
                   exit.reason = reason
-                  destroyRenderer(renderer)
+                  void closeRenderer(renderer)
                 }}
               >
                 <EpilogueProvider
@@ -488,7 +495,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   yield* Effect.sync(() => {
     if (result.reason !== undefined)
       process.stderr.write((cliErrorMessage(result.reason) ?? errorFormat(result.reason)) + "\n")
-    const text = epilogue({ session: result.session, updatedVersion: result.updatedVersion })
+    const text = epilogue({
+      session: result.session,
+      updatedVersion: result.updatedVersion,
+      logo: !TuiSemantics.wasUsed(),
+    })
     if (text) process.stdout.write(text + "\n")
   })
 })
@@ -1260,8 +1271,8 @@ function App() {
         palette: undefined,
         enabled: process.platform !== "win32",
         run: async () => {
-          await renderer.suspend()
-          process.once("SIGCONT", () => renderer.resume())
+          await suspendRenderer(renderer)
+          process.once("SIGCONT", () => void resumeRenderer(renderer))
           process.kill(0, "SIGTSTP")
         },
       },

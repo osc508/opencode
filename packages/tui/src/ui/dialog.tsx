@@ -21,6 +21,7 @@ import { useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
 import { useConfig, useNewDesigns } from "../config"
 import { copy, copyOnSelectRelease } from "../util/selection"
+import { Semantics } from "../semantics"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
@@ -104,6 +105,9 @@ export function Dialog(
         <box
           ref={(value: BoxRenderable) => {
             content = value
+            Semantics.bind(() => ({ role: "dialog", modal: true, actions: ["dismiss"], act: () => props.onClose() }))(
+              value,
+            )
           }}
           onSizeChange={measure}
           onMouseUp={(e: { stopPropagation(): void }) => {
@@ -147,7 +151,17 @@ export function DialogHeader(
         </text>
       )}
       {props.children}
-      <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => (props.onClose ?? dialog.clear)()}>
+      <text
+        fg={theme.text.muted}
+        flexShrink={0}
+        ref={Semantics.bind(() => ({
+          role: "button",
+          label: "Close",
+          actions: ["click"],
+          act: () => (props.onClose ?? dialog.clear)(),
+        }))}
+        onMouseUp={() => (props.onClose ?? dialog.clear)()}
+      >
         {props.closeLabel ?? "esc"}
       </text>
     </box>

@@ -1,0 +1,257 @@
+diff --git a/Renderable.d.ts b/Renderable.d.ts
+index 3f75922..3b6f8c6 100644
+--- a/Renderable.d.ts
++++ b/Renderable.d.ts
+@@ -3,6 +3,7 @@ import { Align, BoxSizing, Edge, FlexDirection, Gutter, Justify, PositionType, W
+ import type { NativeScene } from "./NativeScene.js";
+ import { OptimizedBuffer } from "./buffer.js";
+ import type { KeyEvent, PasteEvent } from "./lib/KeyHandler.js";
++import type { MouseEventType } from "./lib/parse.mouse.js";
+ import type { Selection } from "./lib/selection.js";
+ import { type AlignString, type BoxSizingString, type FlexDirectionString, type JustifyString, type LayoutModeString, type OverflowString, type PositionTypeString, type WrapString } from "./lib/yoga.options.js";
+ import type { MouseEvent } from "./renderer.js";
+@@ -452,6 +453,8 @@ export declare abstract class Renderable extends BaseRenderable {
+     private layoutIndexOf;
+     private removeLayoutChildAt;
+     private detachFromParent;
++    /** Whether the renderable handles mouse events of this type, or any mouse events if none is given. */
++    hasMouseHandler(type?: MouseEventType): boolean;
+     processMouseEvent(event: MouseEvent): void;
+     private assertSupportedEvent;
+     on(event: string | symbol, listener: (...args: any[]) => void): this;
+diff --git a/chunk-bun-wrmbm557.js b/chunk-bun-wrmbm557.js
+index 98bd000..003fff0 100644
+--- a/chunk-bun-wrmbm557.js
++++ b/chunk-bun-wrmbm557.js
+@@ -9503,6 +9503,11 @@ class Renderable2 extends BaseRenderable2 {
+     parent._ctx.unregisterLifecyclePass(this);
+     this.parent = null;
+   }
++  hasMouseHandler(type) {
++    if (type)
++      return Boolean(this._mouseListeners[type]);
++    return Boolean(this._mouseListener) || Object.keys(this._mouseListeners).length > 0;
++  }
+   processMouseEvent(event) {
+     event.currentTarget = this;
+     this._mouseListener?.call(this, event);
+@@ -20333,6 +20338,7 @@ var KITTY_FLAG_REPORT_TEXT = nativeConstants.OT_KITTY_KEYBOARD_REPORT_TEXT;
+ var KITTY_FLAGS_ALL = nativeConstants.OT_KITTY_KEYBOARD_ALL;
+ var NATIVE_PALETTE_QUERY_SIZE = 16;
+ var REPLY_BACKSTOP_MS = 5000;
++var CLOCK_MODE_FENCE_MS = 1000;
+ var PIXEL_QUERIES_MAX = 4;
+ var DA1_REPLY = /^\x1b\[\?[\d;]*c$/;
+ var KITTY_KEYBOARD_REPLY = /^\x1b\[\?\d+u$/;
+@@ -20498,6 +20504,7 @@ class CliRenderer2 extends EventEmitter9 {
+   }
+   stdin;
+   stdout;
++  memoryOutput = false;
+   exitOnCtrlC;
+   exitSignals;
+   _exitListenersAdded = false;
+@@ -20747,6 +20754,7 @@ Captured external output:
+     if (transportCode < 0)
+       throw new TypeError("Invalid kittyImageTransport");
+     const useMemoryBufferedOutput = config.bufferedOutput === "memory";
++    this.memoryOutput = useMemoryBufferedOutput;
+     if (config.nativeSession) {
+       if (useMemoryBufferedOutput)
+         throw new Error("nativeSession does not support memory buffered output");
+@@ -21212,6 +21220,48 @@ Captured external output:
+   get useMouse() {
+     return this._useMouse;
+   }
++  get isTerminal() {
++    return !this._isDestroyed && this.stdout.isTTY === true && this.nativeSession.open && !this.memoryOutput;
++  }
++  terminalWrites = Promise.resolve();
++  writeToTerminal(data) {
++    const bytes = typeof data === "string" ? this.lib.encoder.encode(data) : data;
++    const write = async () => {
++      while (!this._isDestroyed && this.nativeSession.open && !this.nativeSession.write(bytes))
++        await this.nativeSession.idle();
++    };
++    this.terminalWrites = this.terminalWrites.then(write, write);
++    return this.terminalWrites;
++  }
++  fenceTerminal(query = "") {
++    if (this._isDestroyed || !this.nativeSession.open || this._controlState === "explicit_suspended" /* EXPLICIT_SUSPENDED */)
++      return Promise.resolve(false);
++    if (!this.replySentinel) {
++      this.writeToTerminal(query);
++      return new Promise((resolve) => this.clock.setTimeout(() => resolve(false), CLOCK_MODE_FENCE_MS));
++    }
++    return new Promise((resolve) => {
++      const batch = this.admitReplyBatch("fence", () => resolve(!batch.missed));
++      this.writeToTerminal(query + "\x1B[c");
++    });
++  }
++  click(x, y, modifiers = { shift: false, alt: false, ctrl: false }) {
++    if (this._isDestroyed)
++      return;
++    for (const type of ["down", "up"]) {
++      const event = {
++        type,
++        button: 0 /* LEFT */,
++        x,
++        y: this._splitHeight > 0 ? y + this.renderOffset : y,
++        modifiers
++      };
++      this.processSingleMouseEvent(event);
++      if (this._isDestroyed)
++        return;
++    }
++    this.requestRender();
++  }
+   set useMouse(useMouse) {
+     if (this.nativeTerminalTransition || this._controlState === "explicit_suspended" /* EXPLICIT_SUSPENDED */) {
+       throw new Error("Cannot change native scene mouse modes during a terminal transition or suspension");
+@@ -22415,6 +22465,7 @@ Captured external output:
+         if (this.nativeSession.open)
+           this.nativeSession.control({ kind: "end-reply-sentinel" });
+       }
++      batch.missed = true;
+       this.endReplyBatch(batch);
+     }, REPLY_BACKSTOP_MS);
+   }
+diff --git a/chunk-node-v51srna3.js b/chunk-node-v51srna3.js
+index 51bf98d..8613e98 100644
+--- a/chunk-node-v51srna3.js
++++ b/chunk-node-v51srna3.js
+@@ -9502,6 +9502,11 @@ class Renderable2 extends BaseRenderable2 {
+     parent._ctx.unregisterLifecyclePass(this);
+     this.parent = null;
+   }
++  hasMouseHandler(type) {
++    if (type)
++      return Boolean(this._mouseListeners[type]);
++    return Boolean(this._mouseListener) || Object.keys(this._mouseListeners).length > 0;
++  }
+   processMouseEvent(event) {
+     event.currentTarget = this;
+     this._mouseListener?.call(this, event);
+@@ -20332,6 +20337,7 @@ var KITTY_FLAG_REPORT_TEXT = nativeConstants.OT_KITTY_KEYBOARD_REPORT_TEXT;
+ var KITTY_FLAGS_ALL = nativeConstants.OT_KITTY_KEYBOARD_ALL;
+ var NATIVE_PALETTE_QUERY_SIZE = 16;
+ var REPLY_BACKSTOP_MS = 5000;
++var CLOCK_MODE_FENCE_MS = 1000;
+ var PIXEL_QUERIES_MAX = 4;
+ var DA1_REPLY = /^\x1b\[\?[\d;]*c$/;
+ var KITTY_KEYBOARD_REPLY = /^\x1b\[\?\d+u$/;
+@@ -20497,6 +20503,7 @@ class CliRenderer2 extends EventEmitter9 {
+   }
+   stdin;
+   stdout;
++  memoryOutput = false;
+   exitOnCtrlC;
+   exitSignals;
+   _exitListenersAdded = false;
+@@ -20746,6 +20753,7 @@ Captured external output:
+     if (transportCode < 0)
+       throw new TypeError("Invalid kittyImageTransport");
+     const useMemoryBufferedOutput = config.bufferedOutput === "memory";
++    this.memoryOutput = useMemoryBufferedOutput;
+     if (config.nativeSession) {
+       if (useMemoryBufferedOutput)
+         throw new Error("nativeSession does not support memory buffered output");
+@@ -21211,6 +21219,48 @@ Captured external output:
+   get useMouse() {
+     return this._useMouse;
+   }
++  get isTerminal() {
++    return !this._isDestroyed && this.stdout.isTTY === true && this.nativeSession.open && !this.memoryOutput;
++  }
++  terminalWrites = Promise.resolve();
++  writeToTerminal(data) {
++    const bytes = typeof data === "string" ? this.lib.encoder.encode(data) : data;
++    const write = async () => {
++      while (!this._isDestroyed && this.nativeSession.open && !this.nativeSession.write(bytes))
++        await this.nativeSession.idle();
++    };
++    this.terminalWrites = this.terminalWrites.then(write, write);
++    return this.terminalWrites;
++  }
++  fenceTerminal(query = "") {
++    if (this._isDestroyed || !this.nativeSession.open || this._controlState === "explicit_suspended" /* EXPLICIT_SUSPENDED */)
++      return Promise.resolve(false);
++    if (!this.replySentinel) {
++      this.writeToTerminal(query);
++      return new Promise((resolve) => this.clock.setTimeout(() => resolve(false), CLOCK_MODE_FENCE_MS));
++    }
++    return new Promise((resolve) => {
++      const batch = this.admitReplyBatch("fence", () => resolve(!batch.missed));
++      this.writeToTerminal(query + "\x1B[c");
++    });
++  }
++  click(x, y, modifiers = { shift: false, alt: false, ctrl: false }) {
++    if (this._isDestroyed)
++      return;
++    for (const type of ["down", "up"]) {
++      const event = {
++        type,
++        button: 0 /* LEFT */,
++        x,
++        y: this._splitHeight > 0 ? y + this.renderOffset : y,
++        modifiers
++      };
++      this.processSingleMouseEvent(event);
++      if (this._isDestroyed)
++        return;
++    }
++    this.requestRender();
++  }
+   set useMouse(useMouse) {
+     if (this.nativeTerminalTransition || this._controlState === "explicit_suspended" /* EXPLICIT_SUSPENDED */) {
+       throw new Error("Cannot change native scene mouse modes during a terminal transition or suspension");
+@@ -22414,6 +22464,7 @@ Captured external output:
+         if (this.nativeSession.open)
+           this.nativeSession.control({ kind: "end-reply-sentinel" });
+       }
++      batch.missed = true;
+       this.endReplyBatch(batch);
+     }, REPLY_BACKSTOP_MS);
+   }
+diff --git a/renderer.d.ts b/renderer.d.ts
+index 43bd997..a0ac831 100644
+--- a/renderer.d.ts
++++ b/renderer.d.ts
+@@ -259,6 +259,7 @@ export declare class CliRenderer extends EventEmitter implements RenderContext {
+     get closed(): Promise<void>;
+     stdin: NodeJS.ReadStream;
+     private stdout;
++    private memoryOutput;
+     private exitOnCtrlC;
+     private exitSignals;
+     private _exitListenersAdded;
+@@ -476,6 +477,29 @@ export declare class CliRenderer extends EventEmitter implements RenderContext {
+     get maxFps(): number;
+     set maxFps(maxFps: number);
+     get useMouse(): boolean;
++    /** Whether the renderer draws to a real terminal, rather than to memory or a stream that isn't a TTY. */
++    get isTerminal(): boolean;
++    private terminalWrites;
++    /**
++     * Writes bytes to the terminal in order with frames and everything else the renderer sends, such as a
++     * protocol's escape sequences. Writes wait for each other, and for the output queue to drain when it's
++     * full. Resolves once the bytes are queued, or at once if the renderer is gone.
++     */
++    writeToTerminal(data: string | Uint8Array): Promise<void>;
++    /**
++     * Writes a query, which may be empty, followed by a device attributes request (DA1), and resolves once the terminal
++     * has answered the DA1: true, or false if it didn't answer in time or the renderer has no use for a DA1 of its own.
++     * Terminals answer in order, so every answer to the query has reached the input handlers by then. This is the fence
++     * a protocol uses to tell "no" from "not yet" and to read the terminal's last replies, without the renderer taking
++     * the DA1 answer for one of its own queries, or a protocol taking one of the renderer's.
++     */
++    fenceTerminal(query?: string): Promise<boolean>;
++    /**
++     * Clicks at a cell, as a left press and release from the terminal would, so focus, hover, selection and
++     * handlers all see it. For assistive technology and automation that act on what the user sees. Works
++     * whether or not mouse reporting is on.
++     */
++    click(x: number, y: number, modifiers?: RawMouseEvent["modifiers"]): void;
+     set useMouse(useMouse: boolean);
+     get screenMode(): ScreenMode;
+     set screenMode(mode: ScreenMode);

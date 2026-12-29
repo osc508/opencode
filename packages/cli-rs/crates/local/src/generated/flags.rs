@@ -27,6 +27,7 @@ pub const FLAGS: &[&str] = &[
     "identity_status",
     "browser_stream_tunnel",
     "rich_media",
+    "semantic_tree",
     "mcp_apps",
     "no_project",
     "sidebar_multi_select",
