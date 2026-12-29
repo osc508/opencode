@@ -21,6 +21,9 @@ export const Overrides = Context.Reference<string | undefined>("@opencode/Flag/O
 // Any other channel, such as a release or a branch preview build, keeps flags off so none turns on by accident.
 const onByDefault = (channel: string) => channel === "local" || channel === "dev"
 
+/** The OSC 508 project's own downloads are for people who use screen readers, so there it's on from the first start. */
+const onInDownload = (channel: string, key: string) => channel === "osc508" && key === "semantic_tree"
+
 /**
  * Resolves every flag: `OPENCODE_FLAGS` (`key` or `-key`, then `all`), then `experimental.<key>` from the highest-priority
  * document that sets `experimental` (the same document every other `experimental` setting reads), then `all_flags: true`
@@ -60,7 +63,7 @@ export function resolve(input: {
         ? [override, "env"]
         : configured !== undefined
           ? [configured, "config"]
-          : [!optInOnly && onByDefault(input.channel), "default"]
+          : [!optInOnly && (onByDefault(input.channel) || onInDownload(input.channel, key)), "default"]
     return { enabled, source }
   })
 }
