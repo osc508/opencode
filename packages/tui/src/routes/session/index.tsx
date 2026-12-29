@@ -302,7 +302,7 @@ export function Session(props: {
     // An error is an alert already.
     if (message.error) return
     const text = message.content.flatMap((part) => (part.type === "text" ? [spoken(part.text)] : [])).join("\n").trim()
-    if (text) TuiSemantics.announce(renderer, text)
+    if (text) TuiSemantics.announceReply(renderer, text)
   })
   // Prepended so off-screen rows unmount before the shared terminal dimensions, and anything reading them, update.
   renderer.prependListener("resize", windowTranscript)
@@ -1886,6 +1886,7 @@ export function Session(props: {
                   Semantics.bind(() => ({
                     role: "region",
                     label: "Conversation",
+                    scrolledOut: true,
                     actions: ["scroll_up", "scroll_down"],
                     act: (action) => r.scrollBy((action.name === "scroll_up" ? -1 : 1) * r.viewport.height),
                   }))(r)
@@ -2861,7 +2862,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
   return (
     <Show when={props.message.text.trim() || files().length || skills().length}>
       <box
-        ref={Semantics.bind(() => ({ role: "group", label: delivery() ? "You, queued" : "You" }))}
+        ref={Semantics.bind(() => ({ role: "group", label: delivery() ? "You, queued" : "You", contents: "text" }))}
         border={["left"]}
         borderColor={delivery() ? theme.border.base : color()}
         customBorderChars={SplitBorder.customBorderChars}

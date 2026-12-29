@@ -8,8 +8,16 @@ import type { Action, Element } from "osc508"
 export type Definition = Omit<Element, "children" | "key"> & {
   /** Stays the same while the renderable shows the same thing. Its number, if left out. */
   key?: string
-  /** "none" leaves out what's inside. "label" makes the text inside the label, unless there's one already. */
-  contents?: "none" | "label"
+  /**
+   * "none" leaves out what's inside. "label" makes the text inside the label, unless there's one already. "text" is for
+   * something to read that also reacts to clicks, such as a message: what's inside isn't one long button.
+   */
+  contents?: "none" | "label" | "text"
+  /**
+   * What's scrolled out of view is described too, without a place on the screen. A screen reader can then read a text
+   * that's longer than the screen, and stays where it is when more text pushes that off the screen.
+   */
+  scrolledOut?: boolean
   focused?: boolean
   /**
    * The current item of a list. While the user types in a text field, the field keeps the focus and names this as its
