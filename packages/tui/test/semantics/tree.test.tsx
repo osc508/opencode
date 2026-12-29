@@ -254,3 +254,22 @@ test("describes what's scrolled out of a conversation, as text without a place o
   expect(bottom.children![2]!.bounds).toBeDefined()
   app.renderer.destroy()
 })
+
+test("says where each choice is in a list that's shown in full", async () => {
+  const app = await testRender(
+    () => (
+      <box ref={Semantics.bind(() => ({ role: "listbox", label: "Permission choices" }))}>
+        <box ref={Semantics.bind(() => ({ role: "option", label: "Allow once", contents: "none" }))} height={1} />
+        <box ref={Semantics.bind(() => ({ role: "option", label: "Reject", contents: "none" }))} height={1} />
+      </box>
+    ),
+    { width: 40, height: 4 },
+  )
+  await app.renderOnce()
+  expect(format(build(app.renderer).tree)).toBe(
+    ['group "OpenCode"', '  listbox "Permission choices"', '    option "Allow once" 1/2', '    option "Reject" 2/2'].join(
+      "\n",
+    ),
+  )
+  app.renderer.destroy()
+})

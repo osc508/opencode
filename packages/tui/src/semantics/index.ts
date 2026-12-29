@@ -50,6 +50,11 @@ export function announceReply(renderer: CliRenderer, text: string) {
     )
 }
 
+let used = false
+
+/** Was a screen reader, or something else that wants the tree, there when the interface closed? */
+export const wasUsed = () => used
+
 /** Ends the session, reading the terminal's last replies so that they don't reach the shell (§6.6). */
 export async function close(renderer: CliRenderer) {
   await sessions.get(renderer)?.close()
@@ -133,6 +138,7 @@ function create(renderer: CliRenderer) {
   const close = async () => {
     if (closed) return
     closed = true
+    used = client.wanted
     clearTimeout(timer)
     clearTimeout(waiting)
     renderer.off(CliRenderEvents.FRAME, schedule)

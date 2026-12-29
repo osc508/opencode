@@ -103,6 +103,13 @@ export function build(renderer: CliRenderer): Built {
       const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
       const base = field ? textField(field, key) : undefined
       const inside = contents === "none" ? [] : children()
+      // A list that's shown in full says where each choice is in it, such as "2 of 3".
+      if (
+        described.role === "listbox" &&
+        inside.length === renderable.getChildren().length &&
+        inside.every((child) => child.role === "option" && child.pos === undefined)
+      )
+        for (const [index, child] of inside.entries()) Object.assign(child, { pos: index + 1, size: inside.length })
       // A dialog is named after its title, which is the first text in it.
       const title = described.role === "dialog" ? firstText(inside) : undefined
       const label = described.label?.trim() || (contents === "label" ? textOf(inside) : title)

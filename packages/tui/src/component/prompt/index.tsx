@@ -2038,6 +2038,8 @@ export function Prompt(props: PromptProps) {
                   // would say that, and then each correction, while the user starts typing.
                   const known = !!local.model.current() || modelIsLate()
                   return {
+                    // The home screen and the conversation each have a field, and to the user it's the same one.
+                    key: "prompt",
                     role: "textbox",
                     label: store.mode === "shell" ? "Shell command" : "Message",
                     description:
@@ -2138,8 +2140,13 @@ export function Prompt(props: PromptProps) {
                 ref={Semantics.bind(() => {
                   if (!props.sessionID) return undefined
                   // The reply itself says that the work is done, so "Ready" is there to read but isn't announced.
+                  // What's inside arrives later than "Working", which would be said again with it.
                   return status() === "running"
-                    ? { role: "status", label: "Working" }
+                    ? {
+                        role: "status",
+                        label: store.interrupt > 0 ? "Press escape again to interrupt" : "Working, escape interrupts",
+                        contents: "none",
+                      }
                     : { role: "status", label: "Ready", live: "off" }
                 })}
                 flexGrow={1}
