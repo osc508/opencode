@@ -15,6 +15,8 @@ import { Semantics, type Definition } from "./annotate"
 
 type Rect = { x: number; y: number; width: number; height: number }
 type Handler = (action: Action) => void
+/** What the renderables around one mean for it. */
+type Context = { clip: Rect; scrolledOut?: boolean; reading?: boolean }
 
 export interface Built {
   tree: Tree
@@ -23,6 +25,9 @@ export interface Built {
 
 /** A label is at most this long, so longer text is split. */
 const maxLabel = 1000
+
+/** At most this much text that's scrolled out of view is described, so that a long session stays quick. */
+const maxScrolledOut = 200_000
 
 /** Text with nothing to read in it, such as borders, bullets and spinner frames. */
 const decoration = /^[^\p{L}\p{N}]*$/u
@@ -46,19 +51,35 @@ export function build(renderer: CliRenderer): Built {
     return free
   }
 
-  const visit = (renderable: Renderable, clip: Rect): Element[] => {
+  let scrolledOut = 0
+  const visit = (renderable: Renderable, context: Context): Element[] => {
+    const clip = context.clip
     if (!renderable.visible || renderable.isDestroyed) return []
     const box = rect(renderable)
-    if (box.width <= 0 || box.height <= 0 || !overlaps(box, clip)) return []
+    if (box.width <= 0 || box.height <= 0) return []
+    const inView = overlaps(box, clip)
+    if (!inView && (!context.scrolledOut || scrolledOut > maxScrolledOut)) return []
     // Where it is on screen, so that the terminal can show what a screen reader is reading.
     const bounds = toBounds(intersect(box, clip))
     const definition = Semantics.read(renderable) ?? simulation(renderer, renderable)
     const key = unique(definition?.key ?? `r${renderable.num}`)
-    const inner = renderable instanceof ScrollBoxRenderable ? intersect(clip, rect(renderable.viewport)) : clip
+    const inner: Context = {
+      clip: renderable instanceof ScrollBoxRenderable ? intersect(clip, rect(renderable.viewport)) : clip,
+      scrolledOut: context.scrolledOut || definition?.scrolledOut,
+      // A click needs a place on the screen, so what's out of view is there to read only.
+      reading:
+        !inView || context.reading || definition?.contents === "text" || renderable instanceof MarkdownRenderable,
+    }
     // A Markdown document reuses its blocks' renderables as it changes, so their order isn't the reading order.
     const order =
       renderable instanceof MarkdownRenderable ? renderable.getChildrenSortedByPrimaryAxis() : renderable.getChildren()
-    const children = () => merge(order.flatMap((child) => visit(child, inner)))
+    // The newest text is last, so it's the oldest that's left out of a very long one.
+    const children = () =>
+      merge(
+        inner.scrolledOut
+          ? order.reduceRight<Element[]>((after, child) => [...visit(child, inner), ...after], [])
+          : order.flatMap((child) => visit(child, inner)),
+      )
 
     const field = renderable instanceof EditBufferRenderable ? renderable : undefined
     if (field && !definition) {
@@ -70,10 +91,25 @@ export function build(renderer: CliRenderer): Built {
     }
 
     if (definition) {
-      const { contents, focused, current: isCurrent, visited: isVisited, modal, ...described } = definition
+      const {
+        contents,
+        focused,
+        current: isCurrent,
+        visited: isVisited,
+        modal,
+        scrolledOut: _,
+        ...described
+      } = definition
       const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
       const base = field ? textField(field, key) : undefined
       const inside = contents === "none" ? [] : children()
+      // A list that's shown in full says where each choice is in it, such as "2 of 3".
+      if (
+        described.role === "listbox" &&
+        inside.length === renderable.getChildren().length &&
+        inside.every((child) => child.role === "option" && child.pos === undefined)
+      )
+        for (const [index, child] of inside.entries()) Object.assign(child, { pos: index + 1, size: inside.length })
       // A dialog is named after its title, which is the first text in it.
       const title = described.role === "dialog" ? firstText(inside) : undefined
       const label = described.label?.trim() || (contents === "label" ? textOf(inside) : title)
@@ -98,6 +134,7 @@ export function build(renderer: CliRenderer): Built {
     }
 
     if (renderable instanceof CodeRenderable) {
+      if (!inView) scrolledOut += renderable.content.length
       return [
         {
           key,
@@ -112,7 +149,8 @@ export function build(renderer: CliRenderer): Built {
     if (renderable instanceof TextBufferRenderable && renderable.getChildrenCount() === 0) {
       const text = renderable.plainText.trim()
       if (decoration.test(text)) return []
-      if (clickable(renderable) && text.length <= 200) {
+      if (!inView) scrolledOut += text.length
+      if (!inner.reading && clickable(renderable) && text.length <= 200) {
         handlers.set(key, () => click(renderer, renderable))
         return [{ key, role: "button", label: text, actions: ["click"], bounds }]
       }
@@ -124,7 +162,12 @@ export function build(renderer: CliRenderer): Built {
     }
 
     const inside = children()
-    if (clickable(renderable) && inside.length > 0 && inside.every((child) => child.role === "text")) {
+    if (
+      !inner.reading &&
+      clickable(renderable) &&
+      inside.length > 0 &&
+      inside.every((child) => child.role === "text")
+    ) {
       const label = textOf(inside)
       if (label.length <= 200) {
         handlers.set(key, () => click(renderer, renderable))
@@ -156,7 +199,7 @@ export function build(renderer: CliRenderer): Built {
     role: "group",
     label: "OpenCode",
     bounds: toBounds(screen),
-    children: visit(renderer.root, screen),
+    children: visit(renderer.root, { clip: screen }),
   }
   const focused = renderer.currentFocusedRenderable
   if (focused && !focus) focus = `r${focused.num}`
@@ -245,6 +288,8 @@ function simulation(renderer: CliRenderer, renderable: Renderable): Definition |
     disabled: definition.disabled || undefined,
     expanded: definition.expanded,
     focused: definition.focused,
+    // Its label is the text inside.
+    ...(definition.label && (role === "button" || role === "option") ? { contents: "none" as const } : {}),
     ...((role === "button" || role === "option") && clickable(renderable)
       ? { actions: ["click"], act: () => click(renderer, renderable) }
       : {}),

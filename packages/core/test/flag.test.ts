@@ -74,6 +74,14 @@ describe("Flag.resolve", () => {
     },
   )
 
+  test("semantic_tree defaults to on in the OSC 508 download, where every other flag stays off", () => {
+    const flags = Flag.resolve({ entries: [], channel: "osc508" })
+    expect(Object.entries(flags).flatMap(([key, state]) => (state.enabled ? [key] : []))).toEqual(["semantic_tree"])
+    expect(Flag.resolve({ entries: [], channel: "osc508", overrides: "-semantic_tree" }).semantic_tree.enabled).toBe(
+      false,
+    )
+  })
+
   test("opencode_api defaults to on in local and dev builds and stays unavailable in releases", () => {
     const resolve = (channel: string, overrides?: string, experimental?: { opencode_api?: boolean }) =>
       Flag.resolve({ entries: experimental ? [document(experimental)] : [], channel, overrides }).opencode_api

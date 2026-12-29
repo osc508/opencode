@@ -8,6 +8,12 @@ export { spoken } from "./spoken"
 /** Trees are built at most this often, in milliseconds. Frames come at up to 60 a second, and a reader needs fewer. */
 const interval = 100
 
+/** Something to say waits until nobody has typed for this long, in milliseconds. VoiceOver drops it at a key press. */
+const quiet = 1500
+
+/** Terminals cut off what they're asked to say at this many bytes (§13). */
+const maxSpoken = 1024
+
 const sessions = new WeakMap<CliRenderer, ReturnType<typeof create>>()
 
 /**
@@ -32,17 +38,30 @@ export function resume(renderer: CliRenderer) {
 }
 
 /**
- * Has screen readers say something that isn't the focus, such as a finished reply. It does nothing unless the terminal
- * says something wants the tree.
+ * Has screen readers say a finished reply, once the user stops typing. Of one that's too long to say in one go, they
+ * only say that it's finished, and the user reads it in the conversation at their own pace. It does nothing unless the
+ * terminal says something wants the tree.
  */
-export function announce(renderer: CliRenderer, text: string) {
-  sessions.get(renderer)?.announce(text)
+export function announceReply(renderer: CliRenderer, text: string) {
+  sessions
+    .get(renderer)
+    ?.announce(
+      Buffer.byteLength(text) <= maxSpoken ? text : "Reply finished. It's long, so it's in the conversation to read.",
+    )
 }
+
+let used = false
+
+/** Was a screen reader, or something else that wants the tree, there when the interface closed? */
+export const wasUsed = () => used
 
 /** Ends the session, reading the terminal's last replies so that they don't reach the shell (§6.6). */
 export async function close(renderer: CliRenderer) {
   await sessions.get(renderer)?.close()
 }
+
+/** Input that isn't a key press: the mouse, the window's focus, and the terminal's answers. */
+const report = /^\x1b(?:\[(?:<|M|I$|O$|\?)|\]|P|_)/
 
 function create(renderer: CliRenderer) {
   // Writes go in the renderer's own output queue, after the frame they describe.
@@ -97,7 +116,20 @@ function create(renderer: CliRenderer) {
     onDemand: () => queueMicrotask(publish),
     onAction: (action) => queueMicrotask(() => act(action)),
   })
-  const receive = (sequence: string) => client.feed(sequence)
+  let typed = -Infinity
+  let waiting: ReturnType<typeof setTimeout> | undefined
+  const receive = (sequence: string) => {
+    if (client.feed(sequence)) return true
+    if (!report.test(sequence)) typed = performance.now()
+    return false
+  }
+  // Only the newest reply is worth saying. The others are in the conversation.
+  const announce = (text: string) => {
+    clearTimeout(waiting)
+    const left = quiet - (performance.now() - typed)
+    if (left > 0) waiting = setTimeout(() => announce(text), left)
+    else client.announce(text)
+  }
   renderer.prependInputHandler(receive)
   renderer.on(CliRenderEvents.FRAME, schedule)
   client.start()
@@ -106,7 +138,9 @@ function create(renderer: CliRenderer) {
   const close = async () => {
     if (closed) return
     closed = true
+    used = client.wanted
     clearTimeout(timer)
+    clearTimeout(waiting)
     renderer.off(CliRenderEvents.FRAME, schedule)
     await client.close()
     renderer.removeInputHandler(receive)
@@ -115,7 +149,7 @@ function create(renderer: CliRenderer) {
 
   return {
     close,
-    announce: (text: string) => client.announce(text),
+    announce,
     suspend: () => client.suspend(),
     resume: () => client.resume(),
   }

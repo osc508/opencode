@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { InputRenderable } from "@opentui/core"
+import { InputRenderable, type ScrollBoxRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { format } from "osc508"
@@ -205,5 +205,71 @@ test("keeps the focus in a field while its list has a current item, unless the u
   setShown(false)
   await app.renderOnce()
   expect(field().activeDescendant).toBeUndefined()
+  app.renderer.destroy()
+})
+
+test("describes what's scrolled out of a conversation, as text without a place on the screen", async () => {
+  let scroll: ScrollBoxRenderable | undefined
+  const app = await testRender(
+    () => (
+      <scrollbox
+        height={2}
+        ref={(value: ScrollBoxRenderable) => {
+          scroll = value
+          Semantics.bind(() => ({ role: "region", label: "Conversation", scrolledOut: true }))(value)
+        }}
+      >
+        <box ref={Semantics.bind(() => ({ role: "group", label: "You", contents: "text" }))} onMouseUp={() => {}}>
+          <text>Hello</text>
+        </box>
+        <box onMouseUp={() => {}}>
+          <text>1 tool</text>
+        </box>
+        <text>Goodbye</text>
+      </scrollbox>
+    ),
+    { width: 40, height: 4 },
+  )
+  await app.renderOnce()
+  const top = build(app.renderer).tree
+  expect(format(top)).toBe(
+    [
+      'group "OpenCode"',
+      '  region "Conversation"',
+      '    group "You"',
+      '      text "Hello"',
+      '    button "1 tool" [click]',
+      '    text "Goodbye"',
+    ].join("\n"),
+  )
+  expect(top.root.children![0]!.children![2]!.bounds).toBeUndefined()
+  scroll!.scrollTop = 2
+  await app.renderOnce()
+  const bottom = build(app.renderer).tree.root.children![0]!
+  // The elements are the same ones, so a screen reader that's reading the first one stays there.
+  expect(bottom.children!.map((element) => element.key)).toEqual(
+    top.root.children![0]!.children!.map((element) => element.key),
+  )
+  expect(bottom.children![0]!.bounds).toBeUndefined()
+  expect(bottom.children![2]!.bounds).toBeDefined()
+  app.renderer.destroy()
+})
+
+test("says where each choice is in a list that's shown in full", async () => {
+  const app = await testRender(
+    () => (
+      <box ref={Semantics.bind(() => ({ role: "listbox", label: "Permission choices" }))}>
+        <box ref={Semantics.bind(() => ({ role: "option", label: "Allow once", contents: "none" }))} height={1} />
+        <box ref={Semantics.bind(() => ({ role: "option", label: "Reject", contents: "none" }))} height={1} />
+      </box>
+    ),
+    { width: 40, height: 4 },
+  )
+  await app.renderOnce()
+  expect(format(build(app.renderer).tree)).toBe(
+    ['group "OpenCode"', '  listbox "Permission choices"', '    option "Allow once" 1/2', '    option "Reject" 2/2'].join(
+      "\n",
+    ),
+  )
   app.renderer.destroy()
 })

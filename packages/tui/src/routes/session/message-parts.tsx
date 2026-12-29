@@ -1,3 +1,4 @@
+import { Semantics } from "../../semantics"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { RGBA, TextAttributes, type MouseEvent } from "@opentui/core"
 import { useRenderer, type JSX } from "@opentui/solid"
@@ -223,7 +224,7 @@ export function TextPart(props: {
   }))
   return (
     <Show when={props.part.text.trim()}>
-      <box paddingLeft={3} flexShrink={0}>
+      <box ref={Semantics.bind(() => ({ role: "group", label: "Reply" }))} paddingLeft={3} flexShrink={0}>
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
         <markdown
           ref={(renderable) => {
