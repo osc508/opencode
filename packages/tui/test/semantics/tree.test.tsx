@@ -26,7 +26,7 @@ test("describes text, fields and clickable boxes, and leaves out decoration", as
     { width: 40, height: 10 },
   )
   await app.renderOnce()
-  const { tree, handlers } = build(app.renderer)
+  const tree = build(app.renderer)
   expect(format(tree)).toBe(
     [
       'group "OpenCode"',
@@ -43,7 +43,7 @@ test("describes text, fields and clickable boxes, and leaves out decoration", as
   ])
   expect(tree.root.bounds).toEqual({ col: 0, row: 0, cols: 40, rows: 10 })
   const button = tree.root.children!.find((element) => element.role === "button")!
-  handlers.get(button.key!)!({ key: button.key!, name: "click" })
+  button.onAction!({ key: button.key!, name: "click" })
   expect(clicks).toEqual(["settings"])
   app.renderer.destroy()
 })
@@ -62,19 +62,19 @@ test("types into a field and moves its caret", async () => {
     { width: 40, height: 3 },
   )
   await app.renderOnce()
-  const key = build(app.renderer).tree.root.children![0]!.key!
-  build(app.renderer).handlers.get(key)!({ key, name: "set_value", value: "naïve 👋" })
+  const key = build(app.renderer).root.children![0]!.key!
+  build(app.renderer).root.children![0]!.onAction!({ key, name: "set_value", value: "naïve 👋" })
   await app.renderOnce()
   expect(field!.plainText).toBe("naïve 👋")
-  expect(build(app.renderer).tree.root.children![0]).toMatchObject({
+  expect(build(app.renderer).root.children![0]).toMatchObject({
     role: "searchbox",
     label: "Find",
     value: "naïve 👋",
     selection: { anchor: 7, focus: 7 },
   })
-  build(app.renderer).handlers.get(key)!({ key, name: "set_selection", selection: { anchor: 2, focus: 2 } })
+  build(app.renderer).root.children![0]!.onAction!({ key, name: "set_selection", selection: { anchor: 2, focus: 2 } })
   await app.renderOnce()
-  expect(build(app.renderer).tree.root.children![0]!.selection).toEqual({ anchor: 2, focus: 2 })
+  expect(build(app.renderer).root.children![0]!.selection).toEqual({ anchor: 2, focus: 2 })
   app.renderer.destroy()
 })
 
@@ -128,7 +128,7 @@ test("lists options with their place, and keeps the rest of the screen out of re
   await app.renderOnce()
   setOpen(true)
   await app.renderOnce()
-  const { tree, handlers } = build(app.renderer)
+  const tree = build(app.renderer)
   expect(format(tree)).toBe(
     [
       'group "OpenCode"',
@@ -142,9 +142,9 @@ test("lists options with their place, and keeps the rest of the screen out of re
     ].join("\n"),
   )
   const plan = tree.root.children![1]!.children![1]!.children![1]!
-  handlers.get(plan.key!)!({ key: plan.key!, name: "focus" })
+  plan.onAction!({ key: plan.key!, name: "focus" })
   await app.renderOnce()
-  expect(build(app.renderer).tree.focus).toBe(plan.key)
+  expect(build(app.renderer).focus).toBe(plan.key)
   app.renderer.destroy()
 })
 
@@ -187,7 +187,7 @@ test("keeps the focus in a field while its list has a current item, unless the u
   )
   await app.renderOnce()
   const field = () => {
-    const { tree } = build(app.renderer)
+    const tree = build(app.renderer)
     const element = tree.root.children![0]!
     expect(tree.focus).toBe(element.key)
     return element
@@ -197,7 +197,7 @@ test("keeps the focus in a field while its list has a current item, unless the u
   await app.renderOnce()
   expect(field().activeDescendant).toBe("Plan")
   setVisited(true)
-  const { tree } = build(app.renderer)
+  const tree = build(app.renderer)
   expect(tree.focus).toBe("Plan")
   expect(tree.root.children![0]!.activeDescendant).toBeUndefined()
   expect(tree.root.children![0]!.controls).toEqual(["results"])
@@ -231,7 +231,7 @@ test("describes what's scrolled out of a conversation, as text without a place o
     { width: 40, height: 4 },
   )
   await app.renderOnce()
-  const top = build(app.renderer).tree
+  const top = build(app.renderer)
   expect(format(top)).toBe(
     [
       'group "OpenCode"',
@@ -245,7 +245,7 @@ test("describes what's scrolled out of a conversation, as text without a place o
   expect(top.root.children![0]!.children![2]!.bounds).toBeUndefined()
   scroll!.scrollTop = 2
   await app.renderOnce()
-  const bottom = build(app.renderer).tree.root.children![0]!
+  const bottom = build(app.renderer).root.children![0]!
   // The elements are the same ones, so a screen reader that's reading the first one stays there.
   expect(bottom.children!.map((element) => element.key)).toEqual(
     top.root.children![0]!.children!.map((element) => element.key),
@@ -266,10 +266,13 @@ test("says where each choice is in a list that's shown in full", async () => {
     { width: 40, height: 4 },
   )
   await app.renderOnce()
-  expect(format(build(app.renderer).tree)).toBe(
-    ['group "OpenCode"', '  listbox "Permission choices"', '    option "Allow once" 1/2', '    option "Reject" 2/2'].join(
-      "\n",
-    ),
+  expect(format(build(app.renderer))).toBe(
+    [
+      'group "OpenCode"',
+      '  listbox "Permission choices"',
+      '    option "Allow once" 1/2',
+      '    option "Reject" 2/2',
+    ].join("\n"),
   )
   app.renderer.destroy()
 })

@@ -10,21 +10,22 @@ import {
   type CliRenderer,
 } from "@opentui/core"
 import { SimulationSemantics } from "@opencode/simulation/frontend/semantics"
-import { codePointOffset, stringIndex, type Action, type Bounds, type Element, type Tree } from "osc508"
+import {
+  caret,
+  connectList,
+  splitText,
+  stringIndex,
+  unionBounds,
+  type Action,
+  type Bounds,
+  type Element,
+  type Tree,
+} from "osc508"
 import { Semantics, type Definition } from "./annotate"
 
 type Rect = { x: number; y: number; width: number; height: number }
-type Handler = (action: Action) => void
 /** What the renderables around one mean for it. */
 type Context = { clip: Rect; scrolledOut?: boolean; reading?: boolean }
-
-export interface Built {
-  tree: Tree
-  handlers: Map<string, Handler>
-}
-
-/** A label is at most this long, so longer text is split. */
-const maxLabel = 1000
 
 /** At most this much text that's scrolled out of view is described, so that a long session stays quick. */
 const maxScrolledOut = 200_000
@@ -33,8 +34,7 @@ const maxScrolledOut = 200_000
 const decoration = /^[^\p{L}\p{N}]*$/u
 
 /** Describes what's on screen. */
-export function build(renderer: CliRenderer): Built {
-  const handlers = new Map<string, Handler>()
+export function build(renderer: CliRenderer): Tree {
   const rows = new WeakMap<Element, number>()
   const modals: Element[] = []
   const fields = new Map<string, Element>()
@@ -83,7 +83,6 @@ export function build(renderer: CliRenderer): Built {
 
     const field = renderable instanceof EditBufferRenderable ? renderable : undefined
     if (field && !definition) {
-      handlers.set(key, (action) => editText(field, action))
       if (field.focused) focus = key
       const element = { ...textField(field, key), bounds }
       fields.set(key, element)
@@ -121,8 +120,8 @@ export function build(renderer: CliRenderer): Built {
         label,
         children: contents === "label" ? [] : inside,
         actions: act ? (described.actions ?? base?.actions) : undefined,
+        onAction: act,
       }
-      if (act) handlers.set(key, act)
       if (focused ?? field?.focused) focus = key
       if (field) fields.set(key, element)
       if (isCurrent) {
@@ -151,10 +150,11 @@ export function build(renderer: CliRenderer): Built {
       if (decoration.test(text)) return []
       if (!inView) scrolledOut += text.length
       if (!inner.reading && clickable(renderable) && text.length <= 200) {
-        handlers.set(key, () => click(renderer, renderable))
-        return [{ key, role: "button", label: text, actions: ["click"], bounds }]
+        return [
+          { key, role: "button", label: text, actions: ["click"], onAction: () => click(renderer, renderable), bounds },
+        ]
       }
-      return split(text).map((part, index) => {
+      return splitText(text).map((part, index) => {
         const element: Element = { key: index === 0 ? key : `${key}:${index}`, role: "text", label: part, bounds }
         if (renderable.height === 1) rows.set(element, box.y)
         return element
@@ -170,8 +170,7 @@ export function build(renderer: CliRenderer): Built {
     ) {
       const label = textOf(inside)
       if (label.length <= 200) {
-        handlers.set(key, () => click(renderer, renderable))
-        return [{ key, role: "button", label, actions: ["click"], bounds }]
+        return [{ key, role: "button", label, actions: ["click"], onAction: () => click(renderer, renderable), bounds }]
       }
     }
     return inside
@@ -187,7 +186,7 @@ export function build(renderer: CliRenderer): Built {
       const joined: Element = {
         ...last,
         label: `${last.label} ${element.label}`,
-        bounds: union(last.bounds, element.bounds),
+        bounds: unionBounds(last.bounds, element.bounds),
       }
       rows.set(joined, row)
       return [...merged.slice(0, -1), joined]
@@ -214,7 +213,6 @@ export function build(renderer: CliRenderer): Built {
     }
     mark(modal)
     if (current && !inModal.has(current.key!)) current = undefined
-    for (const key of handlers.keys()) if (!inModal.has(key)) handlers.delete(key)
     root.children = root.children?.map(function strip(element): Element {
       if (element === modal) return element
       return { ...element, actions: undefined, children: element.children?.map(strip) }
@@ -226,12 +224,10 @@ export function build(renderer: CliRenderer): Built {
     const field = focus === undefined ? undefined : fields.get(focus)
     if (field) {
       const list = listOf(modal ?? root, current)
-      if (visited) focus = current.key
-      else field.activeDescendant = current.key
-      field.controls = list?.key ? [list.key] : undefined
+      focus = connectList(field, list, { current: current.key, atItem: visited })
     } else focus = current.key
   }
-  return { tree: { root, focus }, handlers }
+  return { root, focus }
 }
 
 /** The list an item is in. */
@@ -247,7 +243,6 @@ function listOf(element: Element, item: Element, list?: Element): Element | unde
 
 function textField(field: EditBufferRenderable, key: string): Element {
   const value = field.plainText
-  const caret = codePointOffset(value, field.editBuffer.cellOffsetToStringIndex(field.cursorOffset))
   const placeholder = field instanceof TextareaRenderable ? field.placeholder : undefined
   return {
     key,
@@ -256,8 +251,9 @@ function textField(field: EditBufferRenderable, key: string): Element {
     value,
     placeholder: typeof placeholder === "string" ? placeholder : undefined,
     multiline: !(field instanceof InputRenderable),
-    selection: { anchor: caret, focus: caret },
+    selection: caret(value, field.editBuffer.cellOffsetToStringIndex(field.cursorOffset)),
     actions: ["focus", "set_value", "set_selection"],
+    onAction: (action) => editText(field, action),
   }
 }
 
@@ -304,15 +300,6 @@ function toBounds(r: Rect): Bounds | undefined {
   return r.width > 0 && r.height > 0 ? { col: r.x, row: r.y, cols: r.width, rows: r.height } : undefined
 }
 
-function union(a: Bounds | undefined, b: Bounds | undefined): Bounds | undefined {
-  if (!a || !b) return a ?? b
-  const col = Math.min(a.col, b.col)
-  const row = Math.min(a.row, b.row)
-  const cols = Math.max(a.col + a.cols, b.col + b.cols) - col
-  const rows = Math.max(a.row + a.rows, b.row + b.rows) - row
-  return { col, row, cols, rows }
-}
-
 function overlaps(a: Rect, b: Rect) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
@@ -344,21 +331,6 @@ function textOf(elements: readonly Element[]): string {
     .flatMap((element) => [element.label ?? element.value ?? "", textOf(element.children ?? [])])
     .filter(Boolean)
     .join(" ")
-}
-
-/** Cuts text into labels, at line ends where it can and at spaces where it has to. */
-function split(text: string): string[] {
-  if (text.length <= maxLabel) return [text]
-  const parts: string[] = []
-  let rest = text
-  while (rest.length > maxLabel) {
-    const window = rest.slice(0, maxLabel)
-    const cut = Math.max(window.lastIndexOf("\n"), window.lastIndexOf(" "))
-    const end = cut > maxLabel / 2 ? cut : maxLabel
-    parts.push(rest.slice(0, end).trim())
-    rest = rest.slice(end).trimStart()
-  }
-  return [...parts, rest]
 }
 
 function clickable(renderable: Renderable) {

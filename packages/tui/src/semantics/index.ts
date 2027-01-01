@@ -1,6 +1,6 @@
 import { CliRenderEvents, type CliRenderer } from "@opentui/core"
-import { Client, TreeError, type Action } from "osc508"
-import { build, type Built } from "./tree"
+import { Client, type Action } from "osc508"
+import { build } from "./tree"
 
 export { Semantics, type Definition } from "./annotate"
 export { spoken } from "./spoken"
@@ -74,7 +74,6 @@ function create(renderer: CliRenderer) {
     })
   }
 
-  let built: Built | undefined
   let dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let last = 0
@@ -85,13 +84,8 @@ function create(renderer: CliRenderer) {
     dirty = false
     last = performance.now()
     if (renderer.isDestroyed || !client.wanted) return
-    built = build(renderer)
-    try {
-      client.publish(built.tree)
-    } catch (error) {
-      // The terminal keeps the last tree it could take.
-      if (!(error instanceof TreeError)) throw error
-    }
+    // Of a tree that's too large, the terminal keeps the last one it could take.
+    client.publish(build(renderer))
   }
   const schedule = () => {
     dirty = true
@@ -101,7 +95,7 @@ function create(renderer: CliRenderer) {
 
   const act = (action: Action) => {
     if (renderer.isDestroyed) return
-    built?.handlers.get(action.key)?.(action)
+    client.handle(action)
     renderer.requestRender()
   }
 

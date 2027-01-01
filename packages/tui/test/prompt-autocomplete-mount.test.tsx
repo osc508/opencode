@@ -75,7 +75,7 @@ test("slash autocomplete lists a command once and shows the alias the search nam
 test("another suggestion in the same place is another option to a screen reader", async () => {
   await using setup = await mount()
   const active = () => {
-    const { tree } = build(setup.renderer)
+    const tree = build(setup.renderer)
     const all = (element: typeof tree.root): (typeof tree.root)[] => [element, ...(element.children ?? []).flatMap(all)]
     const elements = all(tree.root)
     const key = elements.find((element) => element.key === tree.focus)?.activeDescendant
@@ -99,7 +99,7 @@ test("another suggestion in the same place is another option to a screen reader"
 test("the semantic focus follows the user from the prompt to an option and back", async () => {
   await using setup = await mount()
   const focused = () => {
-    const { tree } = build(setup.renderer)
+    const tree = build(setup.renderer)
     const find = (element: typeof tree.root): typeof tree.root | undefined =>
       element.key === tree.focus ? element : element.children?.map(find).find(Boolean)
     return find(tree.root)
