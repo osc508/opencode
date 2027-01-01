@@ -6,6 +6,7 @@ import { useTerminalDimensions } from "../util/terminal-dimensions"
 import { SplitBorder } from "./border"
 import { TextAttributes } from "@opentui/core"
 import { errorMessage } from "../util/error"
+import { Semantics } from "../semantics"
 export type ToastOptions = {
   title?: string
   message: string
@@ -46,6 +47,14 @@ function ToastSurface(props: {
 
   return (
     <box
+      ref={Semantics.bind(() => ({
+        role: props.toast.variant === "error" ? "alert" : "status",
+        label: [props.toast.title, props.toast.message].filter(Boolean).join(": "),
+        contents: "none",
+        description: props.toast.action?.label,
+        actions: ["click"],
+        act: props.onActivate,
+      }))}
       position="absolute"
       // Above the media viewer (2500) and below dialogs (3000).
       zIndex={2600}

@@ -16,6 +16,7 @@ import type { FormAnswer, FormField, FormValue } from "@opencode/client"
 import { useData, type FormWithLocation } from "../../context/data"
 import { useClipboard } from "../../context/clipboard"
 import { SplitBorder } from "../../ui/border"
+import { Semantics } from "../../semantics"
 import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { Keymap } from "../../context/keymap"
@@ -767,8 +768,20 @@ export function FormPrompt(props: { form: FormWithLocation }) {
     }
   })
 
+  const question = () => {
+    const current = answerField()
+    return current ? (current.description ?? formLabel(current)) : ""
+  }
+
   return (
     <box
+      ref={Semantics.bind(() => ({
+        role: "dialog",
+        label: props.form.title,
+        description: message(),
+        actions: ["dismiss"],
+        act: cancel,
+      }))}
       backgroundColor={theme.background.raised.base}
       border={["left"]}
       borderColor={theme.background.action.primary.focused}
@@ -796,7 +809,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
           </box>
         </Show>
         <Show when={!single() && tabbed()}>
-          <box flexDirection="row" paddingLeft={1}>
+          <box ref={Semantics.bind(() => ({ role: "tablist", label: "Fields" }))} flexDirection="row" paddingLeft={1}>
             <For each={fields()}>
               {(item, index) => {
                 const isTab = () => index() === store.tab
@@ -808,6 +821,17 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                       : theme.text.muted
                 return (
                   <box
+                    ref={Semantics.bind(() => ({
+                      role: "tab",
+                      label: formLabel(item),
+                      description: completed(item) ? "completed" : undefined,
+                      selected: isTab(),
+                      pos: index() + 1,
+                      size: tabs(),
+                      contents: "none",
+                      actions: ["click"],
+                      act: () => selectTabFromMouse(item),
+                    }))}
                     paddingRight={2}
                     backgroundColor={theme.background.raised.base}
                     onMouseOver={() => setTabHover(index())}
@@ -825,6 +849,16 @@ export function FormPrompt(props: { form: FormWithLocation }) {
               }}
             </For>
             <box
+              ref={Semantics.bind(() => ({
+                role: "tab",
+                label: "Submit",
+                selected: confirm(),
+                pos: tabs(),
+                size: tabs(),
+                contents: "none",
+                actions: ["click"],
+                act: () => selectTabFromMouse(),
+              }))}
               backgroundColor={theme.background.raised.base}
               onMouseOver={() => setTabHover("confirm")}
               onMouseOut={() => setTabHover(null)}
@@ -859,6 +893,14 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                 <text fg={theme.text.muted}>{external().description}</text>
               </Show>
               <text
+                ref={Semantics.bind(() => ({
+                  role: "link",
+                  label: external().url,
+                  description: external().title,
+                  focused: enabled() || undefined,
+                  actions: ["click"],
+                  act: openExternal,
+                }))}
                 fg={theme.text.action.primary.base}
                 onMouseUp={() => {
                   if (renderer.getSelection()?.getSelectedText()) return
@@ -892,6 +934,12 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                   ref={(val: TextareaRenderable) => {
                     textarea = val
                     val.traits = { status: "ANSWER" }
+                    Semantics.bind(() => ({
+                      role: "textbox",
+                      label: question(),
+                      description: store.error || undefined,
+                      required: answerField()?.required,
+                    }))(val)
                     queueMicrotask(() => {
                       if (val.isDestroyed) return
                       val.gotoLineEnd()
@@ -912,7 +960,13 @@ export function FormPrompt(props: { form: FormWithLocation }) {
               </box>
             </Show>
             <Show when={!textual()}>
-              <box>
+              <box
+                ref={Semantics.bind(() => ({
+                  role: multi() ? "group" : "radiogroup",
+                  label: question(),
+                  required: multi() ? undefined : answerField()?.required,
+                }))}
+              >
                 <For each={rows()}>
                   {(row, i) => {
                     const active = () => i() === store.selected
@@ -923,6 +977,21 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                     }
                     return (
                       <box
+                        ref={Semantics.bind(() => ({
+                          role: multi() ? "checkbox" : "radio",
+                          label: row.label,
+                          description: row.description,
+                          checked: picked(),
+                          focused: (enabled() && active() && !store.editing) || undefined,
+                          pos: i() + 1,
+                          size: rows().length + (custom() ? 1 : 0),
+                          contents: "none",
+                          actions: ["click", "focus"],
+                          act: (action) => {
+                            setStore("selected", i())
+                            if (action.name === "click") selectOption()
+                          },
+                        }))}
                         onMouseMove={() => setStore("selected", i())}
                         onMouseDown={() => setStore("selected", i())}
                         onMouseUp={() => {
@@ -977,6 +1046,25 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                 </For>
                 <Show when={custom()}>
                   <box
+                    ref={Semantics.bind(() =>
+                      // While it's edited, the text field inside is what has the focus.
+                      store.editing
+                        ? { role: "group", label: "Your own answer" }
+                        : {
+                            role: multi() ? "checkbox" : "radio",
+                            label: input() || "Type your own answer",
+                            checked: multi() ? customChecked() : customPicked(),
+                            focused: (enabled() && other()) || undefined,
+                            pos: rows().length + 1,
+                            size: rows().length + 1,
+                            contents: "none",
+                            actions: ["click", "focus"],
+                            act: (action) => {
+                              setStore("selected", rows().length)
+                              if (action.name === "click") selectOption()
+                            },
+                          },
+                    )}
                     onMouseMove={() => setStore("selected", rows().length)}
                     onMouseDown={() => setStore("selected", rows().length)}
                     onMouseUp={() => {
@@ -1032,6 +1120,11 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                             ref={(val: TextareaRenderable) => {
                               textarea = val
                               val.traits = { status: "ANSWER" }
+                              Semantics.bind(() => ({
+                                role: "textbox",
+                                label: "Your own answer",
+                                description: store.error || undefined,
+                              }))(val)
                               queueMicrotask(() => {
                                 if (val.isDestroyed) return
                                 val.setText(input())
@@ -1068,7 +1161,17 @@ export function FormPrompt(props: { form: FormWithLocation }) {
             maxHeight={reviewMaxHeight()}
             contentOptions={{ minHeight: 0 }}
             scrollbarOptions={{ visible: false }}
-            ref={(r: ScrollBoxRenderable) => (review = r)}
+            ref={(r: ScrollBoxRenderable) => {
+              review = r
+              Semantics.bind(() => ({
+                role: "document",
+                label: "Review",
+                focused: enabled() || undefined,
+                scrolledOut: true,
+                actions: ["scroll_up", "scroll_down"],
+                act: (action) => r.scrollBy((action.name === "scroll_up" ? -1 : 1) * r.viewport.height),
+              }))(r)
+            }}
           >
             <box
               onSizeChange={function (this: BoxRenderable) {
@@ -1170,7 +1273,9 @@ export function FormPrompt(props: { form: FormWithLocation }) {
           </text>
         </box>
         <Show when={store.error}>
-          <text fg={theme.text.feedback.error.base}>{store.error}</text>
+          <text ref={Semantics.bind(() => ({ role: "alert", label: store.error }))} fg={theme.text.feedback.error.base}>
+            {store.error}
+          </text>
         </Show>
       </box>
     </box>

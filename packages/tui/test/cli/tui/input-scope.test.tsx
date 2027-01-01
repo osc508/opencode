@@ -14,6 +14,7 @@ import { ThemeProvider } from "../../../src/context/theme"
 import { FormPrompt, FORM_MODE } from "../../../src/routes/session/form"
 import { PermissionPrompt } from "../../../src/routes/session/permission"
 import { DialogProvider } from "../../../src/ui/dialog"
+import { build } from "../../../src/semantics/tree"
 import { ToastProvider } from "../../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../../fixture/fixture"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
@@ -276,6 +277,53 @@ test("permission rejection text keeps its draft and regains focus when its scope
     panes.app.mockInput.pressEnter()
     await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject", message: "choose another command" }])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("describes the answers, and which one the user is on", async () => {
+  await using tmp = await tmpdir()
+  const panes = await mountPanes(tmp.path, () => (
+    <FormPrompt
+      form={form([
+        {
+          key: "target",
+          type: "string",
+          description: "Where to?",
+          required: true,
+          options: [
+            { value: "staging", label: "Staging", description: "For us" },
+            { value: "production", label: "Production" },
+          ],
+        },
+      ])}
+    />
+  ))
+  try {
+    const dialog = () => build(panes.app.renderer).root.children!.find((element) => element.role === "dialog")!
+    const focused = () => build(panes.app.renderer).focus
+    const answers = () => dialog().children!.find((element) => element.role === "radiogroup")!
+    expect(answers()).toMatchObject({ label: "Where to?", required: true })
+    expect(answers().children).toMatchObject([
+      { role: "radio", label: "Staging", description: "For us", checked: false, pos: 1 },
+      { role: "radio", label: "Production", checked: false, pos: 2 },
+    ])
+    // The other pane keeps the focus until this one is used.
+    expect(answers().children!.map((answer) => answer.key)).not.toContain(focused())
+
+    panes.setActive(true)
+    await panes.app.renderOnce()
+    expect(focused()).toBe(answers().children![0]!.key)
+    panes.app.mockInput.pressArrow("down")
+    await panes.app.renderOnce()
+    expect(focused()).toBe(answers().children![1]!.key)
+    expect(answers().children![1]!.checked).toBe(false)
+
+    const first = answers().children![0]!
+    first.onAction!({ key: first.key!, name: "focus" })
+    expect(focused()).toBe(first.key)
+    expect(panes.replies).toEqual([])
   } finally {
     panes.app.renderer.destroy()
   }

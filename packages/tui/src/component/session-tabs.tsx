@@ -1,3 +1,4 @@
+import { Semantics } from "../semantics"
 import {
   BoxRenderable,
   CliRenderEvents,
@@ -110,6 +111,14 @@ export const EMPTY_SESSION_TAB_STATUS: SessionTabsStatus = {
   busy: false,
   renaming: false,
 }
+/** What the colours and animations of a tab say. */
+function spokenStatus(status: SessionTabsStatus) {
+  if (status.attention) return "needs attention"
+  if (status.busy) return "working"
+  if (status.unread === "error") return "failed"
+  return status.unread ? "unread" : undefined
+}
+
 export type SessionTabsController = Pick<ContextController, "tabs" | "current" | "select" | "close" | "move"> & {
   newTab?: () => boolean
   add?: () => void
@@ -736,7 +745,13 @@ function VerticalSessionTabs(props: {
         backgroundColor={background()}
         scrollbarOptions={{ visible: false }}
       >
-        <box flexShrink={0} flexDirection="column" gap={1} paddingY={compact() ? 1 : 0}>
+        <box
+          ref={Semantics.bind(() => ({ role: "tablist", label: "Sessions" }))}
+          flexShrink={0}
+          flexDirection="column"
+          gap={1}
+          paddingY={compact() ? 1 : 0}
+        >
           <For each={items()}>
             {(tab, index) => {
               const selected = () => activeID() === tab.sessionID
@@ -875,6 +890,17 @@ function VerticalSessionTabs(props: {
               }
               return (
                 <box
+                  ref={Semantics.bind(() => ({
+                    role: "tab",
+                    label: title(),
+                    description: spokenStatus(status()),
+                    selected: selected(),
+                    pos: index() + 1,
+                    size: items().length,
+                    contents: "none",
+                    actions: ["click"],
+                    act: () => tabs.select(tab.sessionID),
+                  }))}
                   height={compact() ? 1 : 2}
                   width="100%"
                   position="relative"
@@ -1516,7 +1542,10 @@ function HorizontalSessionTabs(props: {
 
   return (
     <box
-      ref={(element) => (strip = element)}
+      ref={(element) => {
+        strip = element
+        Semantics.bind(() => ({ role: "tablist", label: "Sessions" }))(element)
+      }}
       height={1}
       flexShrink={0}
       position="relative"
@@ -1634,6 +1663,17 @@ function HorizontalSessionTabs(props: {
           const closeColor = () => tint(theme.text.muted, theme.text.base, 0.6)
           return (
             <box
+              ref={Semantics.bind(() => ({
+                role: "tab",
+                label: title(),
+                description: spokenStatus(status()),
+                selected: selected(),
+                pos: items().findIndex((item) => item.sessionID === tab.sessionID) + 1,
+                size: items().length,
+                contents: "none",
+                actions: ["click"],
+                act: () => tabs.select(tab.sessionID),
+              }))}
               width={width()}
               position="relative"
               flexDirection="row"
@@ -1756,6 +1796,12 @@ function HorizontalSessionTabs(props: {
       </Show>
       <Show when={showPlus()}>
         <text
+          ref={Semantics.bind(() => ({
+            role: "button",
+            label: NEW_SESSION_TAB_TITLE,
+            actions: ["click"],
+            act: () => tabs.add?.(),
+          }))}
           width={ADD_TAB_WIDTH}
           fg={addHovered() ? theme.text.base : theme.text.muted}
           bg={addHovered() ? theme.background.action.primary.hovered : undefined}
