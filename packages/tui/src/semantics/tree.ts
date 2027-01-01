@@ -33,6 +33,9 @@ const maxScrolledOut = 200_000
 /** Text with nothing to read in it, such as borders, bullets and spinner frames. */
 const decoration = /^[^\p{L}\p{N}]*$/u
 
+/** What people scroll to read, rather than to choose from. */
+const readable = new Set(["region", "document", "log", "article"])
+
 /** Describes what's on screen. */
 export function build(renderer: CliRenderer): Tree {
   const rows = new WeakMap<Element, number>()
@@ -129,7 +132,7 @@ export function build(renderer: CliRenderer): Tree {
         visited = isVisited ?? false
       }
       if (modal) modals.push(element)
-      return [element]
+      return renderable instanceof ScrollBoxRenderable ? [element, ...scrollbars(renderable, key, element)] : [element]
     }
 
     if (renderable instanceof CodeRenderable) {
@@ -162,6 +165,7 @@ export function build(renderer: CliRenderer): Tree {
     }
 
     const inside = children()
+    if (renderable instanceof ScrollBoxRenderable) return [...inside, ...scrollbars(renderable, key)]
     if (
       !inner.reading &&
       clickable(renderable) &&
@@ -175,6 +179,34 @@ export function build(renderer: CliRenderer): Tree {
     }
     return inside
   }
+
+  /**
+   * How far down a box is, next to what it scrolls. A conversation and the like say so without a bar on screen too, as
+   * the keys scroll them. In a list, each item already says where it is.
+   */
+  const scrollbars = (box: ScrollBoxRenderable, key: string, scrolled?: Element): Element[] =>
+    (["vertical", "horizontal"] as const).flatMap((orientation) => {
+      const vertical = orientation === "vertical"
+      const bar = vertical ? box.verticalScrollBar : box.horizontalScrollBar
+      const size = vertical ? box.viewport.height : box.viewport.width
+      const max = (vertical ? box.scrollHeight : box.scrollWidth) - size
+      if (max <= 0 || !(bar.visible || (vertical && readable.has(scrolled?.role ?? "")))) return []
+      const scroll = (direction: number) => box.scrollBy(vertical ? direction * size : { x: direction * size, y: 0 })
+      return [
+        {
+          key: unique(`${key}:${orientation}`),
+          role: "scrollbar",
+          label: scrolled?.label ?? "Scroll",
+          num: Math.min(max, Math.round(vertical ? box.scrollTop : box.scrollLeft)),
+          min: 0,
+          max,
+          orientation: vertical ? undefined : orientation,
+          controls: scrolled ? [key] : undefined,
+          actions: ["scroll_up", "scroll_down"],
+          onAction: (action) => scroll(action.name === "scroll_up" ? -1 : 1),
+        },
+      ]
+    })
 
   /** Runs of one-line text on the same row are one line to a reader, as they are to the eye. */
   const merge = (elements: Element[]) =>

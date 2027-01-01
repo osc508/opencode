@@ -240,6 +240,7 @@ test("describes what's scrolled out of a conversation, as text without a place o
       '      text "Hello"',
       '    button "1 tool" [click]',
       '    text "Goodbye"',
+      '  scrollbar "Conversation" num=0 [scroll_up, scroll_down]',
     ].join("\n"),
   )
   expect(top.root.children![0]!.children![2]!.bounds).toBeUndefined()
@@ -274,5 +275,36 @@ test("says where each choice is in a list that's shown in full", async () => {
       '    option "Reject" 2/2',
     ].join("\n"),
   )
+  app.renderer.destroy()
+})
+
+test("says how far down a conversation is, without a bar on screen too", async () => {
+  let scroll: ScrollBoxRenderable | undefined
+  const app = await testRender(
+    () => (
+      <scrollbox
+        height={4}
+        scrollbarOptions={{ visible: false }}
+        ref={(value: ScrollBoxRenderable) => {
+          scroll = value
+          Semantics.bind(() => ({ role: "region", label: "Conversation" }))(value)
+        }}
+      >
+        <For each={Array.from({ length: 10 }, (_, index) => `line ${index}`)}>{(line) => <text>{line}</text>}</For>
+      </scrollbox>
+    ),
+    { width: 40, height: 10 },
+  )
+  await app.renderOnce()
+  const bar = () => {
+    const [region, scrollbar] = build(app.renderer).root.children!
+    expect(scrollbar!.controls).toEqual([region!.key!])
+    return scrollbar!
+  }
+  expect(bar()).toMatchObject({ role: "scrollbar", label: "Conversation", num: 0, min: 0, max: 6 })
+  bar().onAction!({ key: bar().key!, name: "scroll_down" })
+  await app.renderOnce()
+  expect(scroll!.scrollTop).toBe(4)
+  expect(bar().num).toBe(4)
   app.renderer.destroy()
 })

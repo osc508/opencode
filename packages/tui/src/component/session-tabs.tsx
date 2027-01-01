@@ -746,7 +746,7 @@ function VerticalSessionTabs(props: {
         scrollbarOptions={{ visible: false }}
       >
         <box
-          ref={Semantics.bind(() => ({ role: "tablist", label: "Sessions" }))}
+          ref={Semantics.bind(() => ({ role: "tablist", label: "Sessions", orientation: "vertical" }))}
           flexShrink={0}
           flexDirection="column"
           gap={1}
