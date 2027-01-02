@@ -501,7 +501,13 @@ export function Session(props: {
     if (!scroll || scroll.isDestroyed) return
     if (scroll.stickyScroll && scroll.scrollTop >= scroll.scrollHeight - scroll.viewport.height) return
     const node = scroll.getChildren().find((node) => node.height > 0 && node.y + node.height > scroll.viewport.y)
-    if (node) afterLayout(scroll.anchor(node))
+    if (!node) return
+    const release = scroll.anchor(node)
+    afterLayout(() => {
+      release()
+      // After a scroll in the same frame as this, the next frame would go back to where that went, without the new rows.
+      scroll.scrollTo(scroll.scrollTop)
+    })
   }
 
   // Tail-first transcript mounting: only the newest rows mount when the session opens. Older rows
@@ -546,10 +552,10 @@ export function Session(props: {
     },
   })
   let revealingOlderRows = false
-  const revealOlderRows = (scrollBy = 0) => {
+  const revealOlderRows = (scrollBy = 0, continuation?: () => void) => {
     const current = hidden()
     if (revealingOlderRows || !scroll || scroll.isDestroyed || scroll.scrollTop > scroll.viewport.height) return false
-    if (current === 0) return prependHistory(scrollBy)
+    if (current === 0) return prependHistory(scrollBy, continuation)
     revealingOlderRows = true
     scroll.stickyScroll = false
     pinAbove()
@@ -581,6 +587,14 @@ export function Session(props: {
       updateAwayFromBottom()
     })
     return true
+  }
+  /** A screen reader's cursor got near an end of what's mounted, so mount or load what's next, as scrolling there does. */
+  const revealAround = (show: () => void) => {
+    // With everything in view, the view stays at the bottom, which would push what's being read out of it.
+    const fits = scroll.scrollHeight <= scroll.viewport.height
+    if (!revealOlderRows(0, fits ? show : undefined)) revealNewerRows()
+    // Rows that were being added already put the view back where it was before this.
+    afterLayout(show)
   }
   /** Message navigation needs the full transcript mounted before walking or jumping. */
   const ensureAllRows = (continuation: () => void) => {
@@ -1887,6 +1901,8 @@ export function Session(props: {
                     role: "region",
                     label: "Conversation",
                     scrolledOut: true,
+                    more: hidden() > 0 || data.session.message.more(route.sessionID),
+                    onReached: revealAround,
                     actions: ["scroll_up", "scroll_down"],
                     act: (action) => r.scrollBy((action.name === "scroll_up" ? -1 : 1) * r.viewport.height),
                   }))(r)

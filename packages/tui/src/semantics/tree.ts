@@ -26,10 +26,27 @@ import { Semantics, type Definition } from "./annotate"
 
 type Rect = { x: number; y: number; width: number; height: number }
 /** What the renderables around one mean for it. */
-type Context = { clip: Rect; boxes: readonly ScrollBoxRenderable[]; scrolledOut?: boolean; reading?: boolean }
+type Context = {
+  clip: Rect
+  boxes: readonly ScrollBoxRenderable[]
+  scrolledOut?: boolean
+  reading?: boolean
+  /** What to do about the scrolled box that it's in. */
+  scrolled?: Pick<Definition, "more" | "onReached">
+}
 
-/** At most this much text that's scrolled out of view is described, so that a long session stays quick. */
-const maxScrolledOut = 200_000
+/**
+ * At most this much is described of what's scrolled out above the view, and as much below it, nearest first. A terminal
+ * takes 2000 elements and 256 KiB in all (§13), and keeps showing the last tree if there's more, so this leaves room for
+ * the rest of the screen. It moves along with the view, so a screen reader gets to everything in the end.
+ */
+const maxOut = { elements: 700, bytes: 80_000 }
+
+/** About what an element takes in a message without its text, in bytes. */
+const elementSize = 120
+
+/** Terminals take no more of an element's value than this (§13). */
+const maxValue = 16 * 1024
 
 /** Text with nothing to read in it, such as borders, bullets and spinner frames. */
 const decoration = /^[^\p{L}\p{N}]*$/u
@@ -55,14 +72,30 @@ export function build(renderer: CliRenderer): Tree {
     return free
   }
 
-  let scrolledOut = 0
+  const out = { above: { elements: 0, bytes: 0 }, below: { elements: 0, bytes: 0 } }
+  const outOf = (part: Rect, clip: Rect) => (part.y >= clip.y + clip.height ? out.below : out.above)
+  const full = (side: typeof out.above) => side.elements >= maxOut.elements || side.bytes >= maxOut.bytes
+  /** Whether there's room left to describe some text that's out of view, which then takes it. */
+  const fits = (part: Rect, clip: Rect, text: string) => {
+    if (overlaps(part, clip)) return true
+    const side = outOf(part, clip)
+    const bytes = elementSize + Math.min(maxValue, Buffer.byteLength(JSON.stringify(text)))
+    // Once something is left out, so is all that's further away. Otherwise a reader would skip it without knowing.
+    if (full(side) || side.bytes + bytes > maxOut.bytes) {
+      side.bytes = maxOut.bytes
+      return false
+    }
+    side.elements += 1
+    side.bytes += bytes
+    return true
+  }
   const visit = (renderable: Renderable, context: Context): Element[] => {
     const clip = context.clip
     if (!renderable.visible || renderable.isDestroyed) return []
     const box = rect(renderable)
     if (box.width <= 0 || box.height <= 0) return []
     const inView = overlaps(box, clip)
-    if (!inView && (!context.scrolledOut || scrolledOut > maxScrolledOut)) return []
+    if (!inView && (!context.scrolledOut || full(outOf(box, clip)))) return []
     // Where it is on screen, so that the terminal can show what a screen reader is reading.
     const bounds = toBounds(intersect(box, clip))
     const definition = Semantics.read(renderable) ?? simulation(renderer, renderable)
@@ -71,6 +104,7 @@ export function build(renderer: CliRenderer): Tree {
       clip: renderable instanceof ScrollBoxRenderable ? intersect(clip, rect(renderable.viewport)) : clip,
       boxes: renderable instanceof ScrollBoxRenderable ? [renderable, ...context.boxes] : context.boxes,
       scrolledOut: context.scrolledOut || definition?.scrolledOut,
+      scrolled: definition?.scrolledOut ? definition : context.scrolled,
       // A click needs a place on the screen, so what's out of view is there to read only.
       reading:
         !inView || context.reading || definition?.contents === "text" || renderable instanceof MarkdownRenderable,
@@ -78,13 +112,17 @@ export function build(renderer: CliRenderer): Tree {
     // A Markdown document reuses its blocks' renderables as it changes, so their order isn't the reading order.
     const order =
       renderable instanceof MarkdownRenderable ? renderable.getChildrenSortedByPrimaryAxis() : renderable.getChildren()
-    // The newest text is last, so it's the oldest that's left out of a very long one.
-    const children = () =>
-      merge(
-        inner.scrolledOut
-          ? order.reduceRight<Element[]>((after, child) => [...visit(child, inner), ...after], [])
-          : order.flatMap((child) => visit(child, inner)),
-      )
+    // What's nearest to the view goes first, up from it and then down, so it's the furthest that's left out.
+    const children = () => {
+      if (!inner.scrolledOut) return merge(order.flatMap((child) => visit(child, inner)))
+      const below = order.findIndex((child) => child.screenY >= inner.clip.y + inner.clip.height)
+      const split = below < 0 ? order.length : below
+      const upTo = order
+        .slice(0, split)
+        .reduceRight<Element[][]>((after, child) => [visit(child, inner), ...after], [])
+        .flat()
+      return merge([...upTo, ...order.slice(split).flatMap((child) => visit(child, inner))])
+    }
 
     const field = renderable instanceof EditBufferRenderable ? renderable : undefined
     if (field && !definition) {
@@ -102,11 +140,20 @@ export function build(renderer: CliRenderer): Tree {
         visited: isVisited,
         modal,
         scrolledOut: _,
+        more: _more,
+        onReached: _onReached,
         ...described
       } = definition
       const act = definition.act ?? (field && ((action: Action) => editText(field, action)))
       const base = field ? textField(field, key) : undefined
       const inside = contents === "none" ? [] : children()
+      if (!inView) {
+        const side = outOf(box, clip)
+        // A group whose contents are all left out would sound like an empty one.
+        if (inside.length === 0 && contents !== "none" && full(side)) return []
+        side.elements += 1
+        side.bytes += elementSize
+      }
       // A list that's shown in full says where each choice is in it, such as "2 of 3".
       if (
         described.role === "listbox" &&
@@ -139,16 +186,24 @@ export function build(renderer: CliRenderer): Tree {
 
     // What's to read and isn't all on the screen can be scrolled there. Nothing else changes, such as the focus: this is
     // how a screen reader shows what its own cursor is on.
-    const scrollable = (part: Rect): Pick<Element, "actions" | "onAction"> =>
-      context.scrolledOut && (part.y < clip.y || part.y + part.height > clip.y + clip.height)
-        ? {
-            actions: ["scroll_into_view"],
-            onAction: () => scrollIntoView(renderable, context.boxes, part.y - box.y, part.height),
-          }
-        : {}
+    const scrollable = (part: Rect): Pick<Element, "actions" | "onAction"> => {
+      if (!context.scrolledOut) return {}
+      // Near the top of what's loaded, getting to what's in view already asks for what's above too.
+      const scrollBox = context.boxes[0]
+      const nearTop = context.scrolled?.more && scrollBox && scrollBox.scrollTop <= scrollBox.viewport.height
+      if (!nearTop && part.y >= clip.y && part.y + part.height <= clip.y + clip.height) return {}
+      const show = () => scrollIntoView(renderable, context.boxes, part.y - box.y, part.height)
+      return {
+        actions: ["scroll_into_view"],
+        onAction: () => {
+          show()
+          context.scrolled?.onReached?.(show)
+        },
+      }
+    }
 
     if (renderable instanceof CodeRenderable) {
-      if (!inView) scrolledOut += renderable.content.length
+      if (!fits(box, clip, renderable.content)) return []
       return [
         {
           key,
@@ -164,7 +219,6 @@ export function build(renderer: CliRenderer): Tree {
     if (renderable instanceof TextBufferRenderable && renderable.getChildrenCount() === 0) {
       const text = renderable.plainText.trim()
       if (decoration.test(text)) return []
-      if (!inView) scrolledOut += text.length
       if (!inner.reading && clickable(renderable) && text.length <= 200) {
         return [
           { key, role: "button", label: text, actions: ["click"], onAction: () => click(renderer, renderable), bounds },
@@ -172,7 +226,16 @@ export function build(renderer: CliRenderer): Tree {
       }
       const parts = splitText(text)
       const places = parts.length > 1 ? placesOf(renderable, parts) : [box]
-      return parts.map((part, index) => {
+      const shown = new Set<number>()
+      const take = (index: number) => {
+        if (fits(places[index]!, clip, parts[index]!)) shown.add(index)
+      }
+      const below = places.findIndex((place) => place.y >= clip.y + clip.height)
+      const split = below < 0 ? parts.length : below
+      for (let index = split - 1; index >= 0; index--) take(index)
+      for (let index = split; index < parts.length; index++) take(index)
+      return parts.flatMap((part, index) => {
+        if (!shown.has(index)) return []
         const element: Element = {
           key: index === 0 ? key : `${key}:${index}`,
           role: "text",
@@ -181,7 +244,7 @@ export function build(renderer: CliRenderer): Tree {
           ...scrollable(places[index]!),
         }
         if (renderable.height === 1) rows.set(element, box.y)
-        return element
+        return [element]
       })
     }
 

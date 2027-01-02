@@ -462,3 +462,51 @@ test("says how far down a conversation is, without a bar on screen too", async (
   expect(bar().num).toBe(4)
   app.renderer.destroy()
 })
+
+test("describes what's nearest to the view of a conversation that's too long for a terminal", async () => {
+  // Each has a group of its own, as messages do, and every tenth is long.
+  const lines = Array.from({ length: 2400 }, (_, index) => `line ${index}${index % 10 ? "" : ' é"'.repeat(200)}`)
+  const { app, scroll, parts } = await conversation(() => (
+    <For each={lines}>
+      {(line) => (
+        <box ref={Semantics.bind(() => ({ role: "group", label: "You" }))}>
+          <text wrapMode="none">{line}</text>
+        </box>
+      )}
+    </For>
+  ))
+  for (const top of [2396, 1200, 0, 1200]) {
+    scroll.scrollTop = top
+    await app.renderOnce()
+    const tree = build(app.renderer)
+    const shown = parts().map((part) => Number(/\d+/.exec(part.children![0]!.label!)![0]))
+    // Nothing is left out in between, and there's as much as possible on each side.
+    expect(shown).toEqual(shown.map((_, index) => shown[0]! + index))
+    expect(shown[0]!).toBeLessThanOrEqual(Math.max(0, top - 100))
+    expect(shown.at(-1)!).toBeGreaterThanOrEqual(Math.min(2399, top + 100))
+    const compiled = JSON.stringify(tree, (key, value) => (key === "onAction" ? undefined : value))
+    expect(Buffer.byteLength(compiled)).toBeLessThan(256 * 1024)
+    const count = (element: typeof tree.root): number =>
+      1 + (element.children ?? []).reduce((sum, child) => sum + count(child), 0)
+    expect(count(tree.root)).toBeLessThan(2000)
+  }
+  app.renderer.destroy()
+})
+
+test("describes the pieces of a very long text that are nearest to the view", async () => {
+  const text = Array.from({ length: 9000 }, (_, index) => `row ${index} of it`).join("\n")
+  const { app, scroll, parts } = await conversation(() => <text>{text}</text>)
+  scroll.scrollTop = 4500
+  await app.renderOnce()
+  const shown = parts().map((part) => part.label!)
+  const at = shown.findIndex((label) => label.includes("row 4500 of it"))
+  expect(at).toBeGreaterThan(10)
+  expect(shown.length - at).toBeGreaterThan(10)
+  expect(Buffer.byteLength(shown.join(""))).toBeLessThan(170_000)
+  // Its first piece can have been left out, and each of the others is still the same one.
+  const key = parts()[at]!.key
+  scroll.scrollTop = 4400
+  await app.renderOnce()
+  expect(parts().find((part) => part.label!.includes("row 4500 of it"))!.key).toBe(key)
+  app.renderer.destroy()
+})

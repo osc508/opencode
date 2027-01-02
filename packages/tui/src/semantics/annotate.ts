@@ -18,6 +18,13 @@ export type Definition = Omit<Element, "children" | "key"> & {
    * that's longer than the screen, and stays where it is when more text pushes that off the screen.
    */
   scrolledOut?: boolean
+  /** There's more above than what it has now, such as the older part of a session that isn't loaded yet. */
+  more?: boolean
+  /**
+   * A screen reader got to something in it that wasn't all in view, or that's at the top while there's more above. By now
+   * that's in view. `show` scrolls there again, in case what's loaded pushes it away.
+   */
+  onReached?: (show: () => void) => void
   focused?: boolean
   /**
    * The current item of a list. While the user types in a text field, the field keeps the focus and names this as its
