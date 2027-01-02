@@ -21,11 +21,12 @@ import {
   type Element,
   type Tree,
 } from "osc508"
+import { stringWidth } from "../util/string-width"
 import { Semantics, type Definition } from "./annotate"
 
 type Rect = { x: number; y: number; width: number; height: number }
 /** What the renderables around one mean for it. */
-type Context = { clip: Rect; scrolledOut?: boolean; reading?: boolean }
+type Context = { clip: Rect; boxes: readonly ScrollBoxRenderable[]; scrolledOut?: boolean; reading?: boolean }
 
 /** At most this much text that's scrolled out of view is described, so that a long session stays quick. */
 const maxScrolledOut = 200_000
@@ -68,6 +69,7 @@ export function build(renderer: CliRenderer): Tree {
     const key = unique(definition?.key ?? `r${renderable.num}`)
     const inner: Context = {
       clip: renderable instanceof ScrollBoxRenderable ? intersect(clip, rect(renderable.viewport)) : clip,
+      boxes: renderable instanceof ScrollBoxRenderable ? [renderable, ...context.boxes] : context.boxes,
       scrolledOut: context.scrolledOut || definition?.scrolledOut,
       // A click needs a place on the screen, so what's out of view is there to read only.
       reading:
@@ -135,6 +137,16 @@ export function build(renderer: CliRenderer): Tree {
       return renderable instanceof ScrollBoxRenderable ? [element, ...scrollbars(renderable, key, element)] : [element]
     }
 
+    // What's to read and isn't all on the screen can be scrolled there. Nothing else changes, such as the focus: this is
+    // how a screen reader shows what its own cursor is on.
+    const scrollable = (part: Rect): Pick<Element, "actions" | "onAction"> =>
+      context.scrolledOut && (part.y < clip.y || part.y + part.height > clip.y + clip.height)
+        ? {
+            actions: ["scroll_into_view"],
+            onAction: () => scrollIntoView(renderable, context.boxes, part.y - box.y, part.height),
+          }
+        : {}
+
     if (renderable instanceof CodeRenderable) {
       if (!inView) scrolledOut += renderable.content.length
       return [
@@ -144,6 +156,7 @@ export function build(renderer: CliRenderer): Tree {
           label: renderable.filetype ? `${renderable.filetype} code` : "Code",
           value: renderable.content,
           bounds,
+          ...scrollable(box),
         },
       ]
     }
@@ -157,8 +170,16 @@ export function build(renderer: CliRenderer): Tree {
           { key, role: "button", label: text, actions: ["click"], onAction: () => click(renderer, renderable), bounds },
         ]
       }
-      return splitText(text).map((part, index) => {
-        const element: Element = { key: index === 0 ? key : `${key}:${index}`, role: "text", label: part, bounds }
+      const parts = splitText(text)
+      const places = parts.length > 1 ? placesOf(renderable, parts) : [box]
+      return parts.map((part, index) => {
+        const element: Element = {
+          key: index === 0 ? key : `${key}:${index}`,
+          role: "text",
+          label: part,
+          bounds: toBounds(intersect(places[index]!, clip)),
+          ...scrollable(places[index]!),
+        }
         if (renderable.height === 1) rows.set(element, box.y)
         return element
       })
@@ -230,7 +251,7 @@ export function build(renderer: CliRenderer): Tree {
     role: "group",
     label: "OpenCode",
     bounds: toBounds(screen),
-    children: visit(renderer.root, { clip: screen }),
+    children: visit(renderer.root, { clip: screen, boxes: [] }),
   }
   const focused = renderer.currentFocusedRenderable
   if (focused && !focus) focus = `r${focused.num}`
@@ -344,6 +365,51 @@ function intersect(a: Rect, b: Rect): Rect {
     y,
     width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x),
     height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y),
+  }
+}
+
+/** The rows that each part of a long text is on. */
+function placesOf(renderable: TextBufferRenderable, parts: readonly string[]): Rect[] {
+  const text = renderable.plainText
+  const { lineStartCols, lineSources } = renderable.lineInfo
+  const rowAt = (index: number) => {
+    const before = text.slice(0, index).split("\n")
+    const first = lineSources.indexOf(before.length - 1)
+    const next = lineSources.findIndex((source) => source >= before.length)
+    if (first < 0) return 0
+    // A long line is wrapped, and goes on in the rows below.
+    const col = lineStartCols[first]! + stringWidth(before.at(-1)!)
+    let row = first
+    while (row + 1 < (next < 0 ? lineSources.length : next) && lineStartCols[row + 1]! <= col) row++
+    return row
+  }
+  const box = rect(renderable)
+  let end = 0
+  return parts.map((part) => {
+    const start = Math.max(end, text.indexOf(part, end))
+    end = start + part.length
+    const top = rowAt(start)
+    return { ...box, y: box.y + top, height: rowAt(end - 1) - top + 1 }
+  })
+}
+
+/**
+ * Scrolls no further than it takes to show some rows of a renderable, or their top if there are more than fit. The boxes
+ * it's in come innermost first.
+ */
+function scrollIntoView(renderable: Renderable, boxes: readonly ScrollBoxRenderable[], from: number, rows: number) {
+  if (renderable.isDestroyed) return
+  let top = renderable.screenY + from
+  let height = rows
+  for (const box of boxes) {
+    const view = rect(box.viewport)
+    const above = top - view.y
+    const below = above + height - view.height
+    const before = box.scrollTop
+    if (above < 0 || height > view.height) box.scrollBy(above)
+    else if (below > 0) box.scrollBy(below)
+    top -= box.scrollTop - before
+    height = Math.min(height, view.height)
   }
 }
 

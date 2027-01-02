@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
-import { InputRenderable, type ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { InputRenderable, SyntaxStyle, type ScrollBoxRenderable } from "@opentui/core"
+import { testRender, useRenderer } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { format } from "osc508"
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, Show, type JSX } from "solid-js"
 import { Semantics } from "../../src/semantics"
 import { build } from "../../src/semantics/tree"
 
@@ -239,7 +239,7 @@ test("describes what's scrolled out of a conversation, as text without a place o
       '    group "You"',
       '      text "Hello"',
       '    button "1 tool" [click]',
-      '    text "Goodbye"',
+      '    text "Goodbye" [scroll_into_view]',
       '  scrollbar "Conversation" num=0 [scroll_up, scroll_down]',
     ].join("\n"),
   )
@@ -253,6 +253,160 @@ test("describes what's scrolled out of a conversation, as text without a place o
   )
   expect(bottom.children![0]!.bounds).toBeUndefined()
   expect(bottom.children![2]!.bounds).toBeDefined()
+  app.renderer.destroy()
+})
+
+/** A conversation over a message box that has the focus, and what's in it. */
+async function conversation(children: () => JSX.Element, height = 4) {
+  let scroll: ScrollBoxRenderable | undefined
+  let field: InputRenderable | undefined
+  const app = await testRender(
+    () => (
+      <box>
+        <scrollbox
+          height={height}
+          stickyScroll
+          stickyStart="bottom"
+          ref={(value: ScrollBoxRenderable) => {
+            scroll = value
+            Semantics.bind(() => ({ role: "region", label: "Conversation", scrolledOut: true }))(value)
+          }}
+        >
+          {children()}
+        </scrollbox>
+        <input
+          ref={(value: InputRenderable) => {
+            field = value
+            value.focus()
+          }}
+        />
+      </box>
+    ),
+    { width: 40, height: height + 2 },
+  )
+  await app.renderOnce()
+  await app.renderOnce()
+  const parts = () => build(app.renderer).root.children![0]!.children!
+  return {
+    app,
+    scroll: scroll!,
+    field: field!,
+    parts,
+    offered: () => parts().map((part) => part.actions?.includes("scroll_into_view") ?? false),
+    show: async (index: number) => {
+      const element = parts()[index]!
+      element.onAction?.({ key: element.key!, name: "scroll_into_view" })
+      await app.renderOnce()
+    },
+  }
+}
+
+test("scrolls what a screen reader gets to into view, and leaves the focus and the typed text alone", async () => {
+  const lines = Array.from({ length: 12 }, (_, index) => `line ${index}`)
+  const { app, scroll, field, parts, offered, show } = await conversation(() => (
+    <For each={lines}>{(line) => <text>{line}</text>}</For>
+  ))
+  field.setText("half a question")
+  await app.renderOnce()
+  const keys = parts().map((part) => part.key)
+  expect(scroll.scrollTop).toBe(8)
+  for (const index of [...lines.keys()].toReversed().concat([...lines.keys()])) {
+    const [before, wasOffered] = [scroll.scrollTop, offered()[index]]
+    await show(index)
+    // Only as far as it takes.
+    expect(scroll.scrollTop).toBe(Math.max(index - 3, Math.min(index, before)))
+    expect(scroll.scrollTop !== before).toBe(wasOffered!)
+    expect(offered()).toEqual(lines.map((_, line) => line < scroll.scrollTop || line >= scroll.scrollTop + 4))
+    expect(parts()[index]!.bounds).toMatchObject({ row: index - scroll.scrollTop, rows: 1 })
+  }
+  expect(parts().map((part) => part.key)).toEqual(keys)
+  expect(field.focused).toBe(true)
+  expect(field.plainText).toBe("half a question")
+  expect(build(app.renderer).focus).toBe(`r${field.num}`)
+  // Two before the next frame.
+  const [first, second] = [parts()[0]!, parts()[1]!]
+  first.onAction!({ key: first.key!, name: "scroll_into_view" })
+  second.onAction!({ key: second.key!, name: "scroll_into_view" })
+  await app.renderOnce()
+  expect(scroll.scrollTop).toBe(0)
+  app.renderer.destroy()
+})
+
+test("keeps what a screen reader scrolled to in place while a reply gets longer", async () => {
+  const [lines, setLines] = createSignal(Array.from({ length: 12 }, (_, index) => `line ${index}`))
+  const { app, scroll, show } = await conversation(() => <For each={lines()}>{(line) => <text>{line}</text>}</For>)
+  const grow = async () => {
+    setLines((old) => [...old, `line ${old.length}`])
+    await app.renderOnce()
+  }
+  await grow()
+  expect(scroll.scrollTop).toBe(9)
+  await show(8)
+  expect(scroll.scrollTop).toBe(8)
+  await grow()
+  expect(scroll.scrollTop).toBe(8)
+  // At the end again, it follows the reply again.
+  await show(13)
+  await grow()
+  expect(scroll.scrollTop).toBe(11)
+  app.renderer.destroy()
+})
+
+test("shows the top of code that's taller than the view", async () => {
+  const code = Array.from({ length: 7 }, (_, index) => `run ${index}`).join("\n")
+  const { app, scroll, parts, show } = await conversation(() => (
+    <>
+      <text>before</text>
+      <code content={code} syntaxStyle={SyntaxStyle.create(useRenderer().nativeScene)} />
+      <text>after</text>
+    </>
+  ))
+  expect(scroll.scrollTop).toBe(5)
+  expect(parts()[1]).toMatchObject({ role: "code", actions: ["scroll_into_view"] })
+  await show(1)
+  expect(scroll.scrollTop).toBe(1)
+  await show(1)
+  expect(scroll.scrollTop).toBe(1)
+  app.renderer.destroy()
+})
+
+test("scrolls to each piece of a text that's too long for one element", async () => {
+  // Lines that wrap, with letters that are two cells wide, and a paragraph in between.
+  const text = Array.from({ length: 300 }, (_, index) => `${index} naïve 漢字 ${"word ".repeat(index % 17)}`).join("\n")
+  const { app, scroll, parts, offered, show } = await conversation(() => <text wrapMode="word">{text}</text>)
+  const pieces = parts().map((part) => part.label!)
+  expect(pieces.length).toBeGreaterThan(2)
+  for (const index of [...pieces.keys()].toReversed()) {
+    await show(index)
+    expect(offered().filter((offer) => !offer).length).toBeLessThanOrEqual(1)
+    // It starts in the first row, unless all of it is at the end.
+    const shown = app
+      .captureCharFrame()
+      .split("\n")
+      .slice(0, 4)
+      .map((line) => line.trim())
+    const start = shown.findIndex((line) => line.length > 0 && pieces[index]!.startsWith(line.slice(0, 8)))
+    expect(start).toBe(index === pieces.length - 1 ? Math.max(0, start) : 0)
+    expect(parts()[index]!.bounds).toBeDefined()
+  }
+  expect(scroll.scrollTop).toBe(0)
+  app.renderer.destroy()
+})
+
+test("scrolls every box that something is in", async () => {
+  let inner: ScrollBoxRenderable | undefined
+  const { app, scroll, show, parts } = await conversation(() => (
+    <>
+      <scrollbox height={3} ref={(value: ScrollBoxRenderable) => (inner = value)}>
+        <For each={Array.from({ length: 9 }, (_, index) => `output ${index}`)}>{(line) => <text>{line}</text>}</For>
+      </scrollbox>
+      <For each={Array.from({ length: 9 }, (_, index) => `line ${index}`)}>{(line) => <text>{line}</text>}</For>
+    </>
+  ))
+  expect(scroll.scrollTop).toBe(8)
+  await show(7)
+  expect([inner!.scrollTop, scroll.scrollTop]).toEqual([5, 2])
+  expect(parts()[7]!.bounds).toMatchObject({ row: 0, rows: 1 })
   app.renderer.destroy()
 })
 
